@@ -85,7 +85,7 @@
 <body>
 <div id="ctl">
 <header>
-  <h1>VAM calibration <span class="ver">v0.3 · gray sweep · cure-depth exposure · UV LED</span></h1>
+  <h1>VAM calibration <span class="ver">v0.4 · gray sweep · cure-depth exposure · UV LED · stage</span></h1>
   <div id="lamp" class="off">PROJECTOR: NOT CONNECTED</div>
 </header>
 <main>
@@ -135,6 +135,30 @@
     <p class="hint">UV is LED slot 1 (the “red” channel). At power-on the projector drives all LEDs from its sequencer;
       <b>Connect</b> switches every LED off and takes manual control, like dlp.py’s Connect().
       In Chrome’s device chooser pick the DLPC350 entry.</p>
+  </section>
+
+  <!-- 1c. rotation stage -->
+  <section class="card">
+    <h2>1c · Rotation stage (USB)</h2>
+    <div class="row">
+      <button id="btnStConn" class="primary">Connect stage</button>
+      <button id="btnStStop" class="danger">STOP stage</button>
+    </div>
+    <fieldset id="fsStage">
+      <label>Speed (deg/s)<input type="number" id="stSpeed" value="30" step="any"></label>
+      <button id="btnStRun" type="button">Run</button>
+      <label>Move by (deg)<input type="number" id="stMoveDeg" value="360" step="any"></label>
+      <button id="btnStMove" type="button">Move</button>
+      <button id="btnStZero" type="button">Zero angle</button>
+    </fieldset>
+    <div id="stAngle" style="font:700 34px/1.1 ui-monospace,Consolas,monospace;margin:6px 0">—</div>
+    <dl class="kv">
+      <dt>Status</dt><dd id="stStatus">not connected</dd>
+      <dt>Speed</dt><dd id="stSpd">—</dd>
+      <dt>Firmware</dt><dd id="stFw">—</dd>
+    </dl>
+    <p class="hint">Angle = steps × deg/step from the ESP32 (0.225°/step, 1600 steps per turn), updated ~100×/s.
+      The stage stops by itself 3 s after this page stops talking to it (watchdog). Pick the CP2102N / “usbserial” port in Chrome’s chooser.</p>
   </section>
 
   <!-- 2. metadata -->
@@ -255,10 +279,11 @@
 </main>
 </div>
 
+<script src="stage.js"></script>
 <script>
 'use strict';
 const IS_OUTPUT = document.documentElement.dataset.view === 'output';
-const VERSION = 'calibration.html v0.3';
+const VERSION = 'calibration.html v0.4';
 
 /* =====================================================================
    PROJECTOR (OUTPUT) WINDOW
@@ -486,7 +511,7 @@ function runControl() {
     set(k, v) { try { localStorage.setItem('vamcal.' + k, JSON.stringify(v)); } catch (_) {} },
   };
   const persistIds = ['mProj', 'mLed', 'mLap', 'mBatch', 'mNotes', 'rW', 'rH', 'rX', 'rY', 'cD', 'cAx', 'cY', 'cH',
-    'eGray', 'eTs', 'sLevels', 'sHold', 'sGap', 'manGray', 'ledCur'];
+    'eGray', 'eTs', 'sLevels', 'sHold', 'sGap', 'manGray', 'ledCur', 'stSpeed', 'stMoveDeg'];
   const saved = store.get('fields', {});
   for (const id of persistIds) {
     if (saved[id] != null) $(id).value = saved[id];
@@ -722,7 +747,7 @@ function runControl() {
   }
 
   function lockInputs(on) {
-    for (const id of ['fsMeta', 'fsPat', 'fsExp', 'fsSweep', 'fsMan', 'fsLed']) $(id).disabled = on;
+    for (const id of ['fsMeta', 'fsPat', 'fsExp', 'fsSweep', 'fsMan', 'fsLed', 'fsStage']) $(id).disabled = on;
     document.querySelectorAll('.tabs button').forEach(b => b.disabled = on);
   }
 
@@ -973,6 +998,49 @@ function runControl() {
         (led.dev ? ` · UV LED ${uv ? 'ON' : 'off'}` : ' · LED unknown (USB not connected)');
   }
 
+  /* ---------- ROTATION STAGE (Web Serial, stage.js) ---------- */
+  const stage = ('VamStage' in window) ? new VamStage() : null;
+  function stRender() {
+    const c = stage && stage.connected;
+    $('btnStConn').textContent = c ? 'Disconnect stage' : 'Connect stage';
+    for (const id of ['btnStRun', 'btnStMove', 'btnStZero', 'btnStStop']) $(id).disabled = !c;
+    if (stage && stage.info) $('stFw').textContent = `${stage.info.fw} · ${stage.info.deg_per_step}°/step · ${stage.info.steps_per_rev} steps/rev`;
+    if (!c) { $('stSpd').textContent = '—'; }
+  }
+  function stTick() {
+    if (stage && stage.connected) {
+      const a = stage.angleNow();
+      if (a != null) {
+        const turns = Math.floor(a / 360), m = ((a % 360) + 360) % 360;
+        $('stAngle').textContent = `${m.toFixed(1)}°` + (turns ? `  (${turns >= 0 ? '+' : ''}${turns} rev)` : '');
+      }
+      $('stSpd').textContent = stage.running ? `${stage.speedDps.toFixed(2)} deg/s measured (${stage.cmdDps} set)` : 'stopped';
+    }
+    requestAnimationFrame(stTick);
+  }
+  if (!stage || !VamStage.supported()) {
+    $('stStatus').innerHTML = '<span class="err">Web Serial unavailable (stage.js missing, or not Chrome/Edge)</span>';
+    for (const id of ['btnStConn', 'btnStRun', 'btnStMove', 'btnStZero', 'btnStStop']) $(id).disabled = true;
+  } else {
+    stage.addEventListener('status', e => { $('stStatus').textContent = e.detail; stRender(); });
+    stage.addEventListener('info', () => stRender());
+    stage.addEventListener('done', e => msg('ok', `Stage move done (pos ${e.detail.pos}).`));
+    stage.addEventListener('line', e => { if (/^(ERR|# stop)/.test(e.detail)) msg('warn', 'Stage: ' + e.detail); });
+    $('btnStConn').addEventListener('click', async () => {
+      try { if (stage.connected) await stage.disconnect(); else await stage.connect(); }
+      catch (e) { if (e.name !== 'NotFoundError') msg('err', 'Stage: ' + e.message); }
+      stRender();
+    });
+    const stDo = (f) => async () => { try { await f(); } catch (e) { msg('err', 'Stage: ' + e.message); } stRender(); };
+    $('btnStRun').addEventListener('click', stDo(() => stage.run(Number($('stSpeed').value))));
+    $('btnStMove').addEventListener('click', stDo(() => stage.move(Number($('stMoveDeg').value), Number($('stSpeed').value))));
+    $('btnStZero').addEventListener('click', stDo(() => stage.zero()));
+    $('btnStStop').addEventListener('click', stDo(() => stage.stop()));
+    stage.autoConnect().catch(e => msg('warn', 'Stage auto-connect: ' + e.message)).finally(stRender);
+    stRender();
+    requestAnimationFrame(stTick);
+  }
+
   /* ---------- EXPOSURE MODE ---------- */
   function setExpButtons() {
     const busy = !!run;
@@ -1069,7 +1137,7 @@ function runControl() {
   $('btnAbortS').addEventListener('click', abort);
 
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { abort(); send({ type: 'black' }); return; }
+    if (e.key === 'Escape') { abort(); send({ type: 'black' }); if (stage && stage.connected && stage.running) stage.stop().catch(() => {}); return; }
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     if (e.code === 'Space' && armed && !run && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) { e.preventDefault(); go(); }
   });
