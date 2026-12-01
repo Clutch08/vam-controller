@@ -85,7 +85,7 @@
 <body>
 <div id="ctl">
 <header>
-  <h1>VAM calibration <span class="ver">v0.2 · gray sweep · cure-depth exposure · UV LED</span></h1>
+  <h1>VAM calibration <span class="ver">v0.3 · gray sweep · cure-depth exposure · UV LED</span></h1>
   <div id="lamp" class="off">PROJECTOR: NOT CONNECTED</div>
 </header>
 <main>
@@ -95,6 +95,7 @@
     <h2>1 · Projector window</h2>
     <div class="row">
       <button id="btnOpen" class="primary">Open projector window</button>
+      <button id="btnFs">Projector fullscreen</button>
       <button id="btnBlack">Force black</button>
     </div>
     <dl class="kv" id="outStatus">
@@ -105,7 +106,9 @@
       <dt>Visible</dt><dd id="stVis">—</dd>
       <dt>Last readback</dt><dd id="stRb">—</dd>
     </dl>
-    <p class="hint">Once it opens on the projector, <b>click inside the projector window once</b> (or focus it and press <code>F</code>) to go fullscreen,
+    <p class="hint"><b>Open projector window</b> opens (or re-finds) the black output window and places it on the projector screen.
+      <b>Projector fullscreen</b> makes it fullscreen from here. That needs Chrome's “Automatic full screen” permission for this site, which is a one-time setting (see the status message).
+      Without it, click inside the projector window once (or press <code>F</code> there),
       then move the mouse back to the laptop. Keep the cursor away from the top edge of the projector screen, because Chrome shows an exit button there.
       Windows display scaling for the projector must be 100 % (pixel ratio 1).</p>
     <label class="inline" style="margin-top:8px"><input type="checkbox" id="allowNoFs"> allow runs without fullscreen (dry tests only)</label>
@@ -121,8 +124,8 @@
     <fieldset id="fsLed">
       <label>UV current (0–255)<input type="number" id="ledCur" value="110" min="0" max="255" step="1"></label>
       <button id="btnLedOn" type="button">UV on</button>
-      <button id="btnLedRead" type="button">Read back</button>
-      <div><label class="inline"><input type="checkbox" id="ledGate" checked> UV LED on only during runs (on at countdown, off when the run ends)</label></div>
+      <button id="btnLedRead" type="button" title="Ask the projector what it actually has set: LED enables and currents">Read back</button>
+      <div><label class="inline" title="On: less stray UV between runs (black frames still leak a little light). Off: the LED stays as you set it, e.g. warmed up and stable for a power-meter sweep."><input type="checkbox" id="ledGate" checked> UV LED on only during runs (on at countdown, off when the run ends)</label></div>
     </fieldset>
     <dl class="kv">
       <dt>USB</dt><dd id="hidSt">not connected</dd>
@@ -255,7 +258,7 @@
 <script>
 'use strict';
 const IS_OUTPUT = document.documentElement.dataset.view === 'output';
-const VERSION = 'calibration.html v0.2';
+const VERSION = 'calibration.html v0.3';
 
 /* =====================================================================
    PROJECTOR (OUTPUT) WINDOW
@@ -360,9 +363,12 @@ function runOutput() {
     try {
       if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
     } catch (_) {}
+    await new Promise(r => setTimeout(r, 150));
     try { if ('wakeLock' in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
   }
   addEventListener('click', goFullscreen);
+  // With Chrome's "Automatic full screen" site setting allowed, this works without a click.
+  setTimeout(goFullscreen, 300);
   addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') goFullscreen(); });
   addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('fullscreenchange', () => {
@@ -449,6 +455,9 @@ function runOutput() {
       if (job) finish(performance.now(), m.type === 'abort' ? 'aborted' : 'stopped');
       else { paint({ gray: 0, rect: null }); sendState(); }
     } else if (m.type === 'ping') sendState();
+    else if (m.type === 'fullscreen') {
+      goFullscreen().then(() => post({ type: 'fsResult', ok: !!document.fullscreenElement }));
+    }
   });
 
   paint(shown);
@@ -505,6 +514,12 @@ function runControl() {
     if (e.source !== out) out = e.source;   // reconnect after a reload of this page
     lastSeen = Date.now();
     if (m.type === 'state') { ost = m; renderOut(); }
+    else if (m.type === 'fsResult') {
+      if (m.ok) msg('ok', 'Projector window is fullscreen.');
+      else msg('warn', 'Chrome blocked fullscreen without a click in that window. One-time fix: open chrome://settings/content/automaticFullScreen, '
+        + 'add ' + location.origin + ' under “Allowed to automatically enter full screen”, and allow pop-ups for this site; then press “Projector fullscreen” again. '
+        + 'Or click once inside the projector window.');
+    }
     else if (m.type === 'on') {
       const p = pending.get(m.id);
       if (p && p.onOn) p.onOn(m);
@@ -545,7 +560,7 @@ function runControl() {
       try {
         const sd = await window.getScreenDetails();
         const s = sd.screens.find(x => !x.isPrimary);
-        if (s) feat = `popup,left=${s.availLeft},top=${s.availTop},width=${s.availWidth},height=${s.availHeight}`;
+        if (s) feat = `popup,left=${s.availLeft},top=${s.availTop},width=${s.availWidth},height=${s.availHeight},fullscreen`;
         else note = 'Only one screen detected: is the projector connected and set to “Extend”?';
       } catch (err) { note = 'Screen placement not permitted; drag the window to the projector by hand.'; }
     } else note = 'This browser can’t place windows on a screen; drag it to the projector by hand.';
@@ -554,10 +569,19 @@ function runControl() {
     if (!w) { msg('err', 'Popup blocked (the permission prompt can eat the click). Click “Open projector window” again, or allow popups for this page.'); return; }
     out = w;
     if (note) msg('warn', note);
-    msg('', 'Projector window opened. Click inside it once to go fullscreen, then bring the mouse back.');
+    msg('', 'Projector window opened; trying fullscreen…');
+    setTimeout(() => { if (!(ost && ost.fs)) send({ type: 'fullscreen' }); }, 800);
   });
 
   $('btnBlack').addEventListener('click', () => { send({ type: 'black' }); });
+  function requestOutFullscreen() {
+    if (!out || out.closed) return msg('err', 'Open the projector window first.');
+    // Hand this click's user activation to the projector window where Chrome supports
+    // capability delegation; otherwise rely on the Automatic-full-screen site setting.
+    try { out.postMessage({ __vam: 1, type: 'fullscreen' }, { targetOrigin: '*', delegate: 'fullscreen' }); }
+    catch (_) { send({ type: 'fullscreen' }); }
+  }
+  $('btnFs').addEventListener('click', requestOutFullscreen);
 
   function renderOut() {
     const c = connected();
@@ -854,16 +878,21 @@ function runControl() {
   async function ledRead() {
     const en = (await hidCmd('r', 0x1A, 0x07))[4];
     const c = await hidCmd('r', 0x0B, 0x01);
-    led.state = { en, seq: !!(en & 8), uv: !!(en & 8) || !!(en & 1), g: !!(en & 2), b: !!(en & 4), cur: [c[4], c[5], c[6]] };
+    let inv = null;
+    try { inv = !!((await hidCmd('r', 0x1A, 0x05))[4] & 1); } catch (_) {}
+    const raw = [c[4], c[5], c[6]];
+    // dlp.py sets PWM polarity inverted (0x1A05 = 1); the register then reads 255 - value.
+    const cur = inv ? raw.map(v => 255 - v) : raw;
+    led.state = { en, seq: !!(en & 8), uv: !!(en & 8) || !!(en & 1), g: !!(en & 2), b: !!(en & 4), cur, raw, inv };
     renderLed();
     return led.state;
   }
   function ledDesc() {
     const s = led.state;
     if (!led.dev || !s) return '';
-    if (s.seq) return `sequencer(0x${s.en.toString(16)}) cur ${s.cur.join('/')}`;
+    if (s.seq) return `sequencer(0x${s.en.toString(16)}) reg ${s.raw.join('/')}`;
     const on = [s.uv && 'UV', s.g && 'G', s.b && 'B'].filter(Boolean).join('+') || 'all off';
-    return `manual ${on} cur ${s.cur.join('/')}`;
+    return `manual ${on} cur ${s.cur.join('/')}${s.inv ? ' (reg ' + s.raw.join('/') + ' inv)' : ''}`;
   }
   function renderLed() {
     $('hidSt').innerHTML = led.dev ? `<span class="ok">connected</span> (${led.dev.productName || 'DLPC350'})` : ('hid' in navigator ? '<span class="warn">not connected</span>' : '<span class="err">WebHID unavailable (use Chrome/Edge)</span>');
@@ -872,7 +901,7 @@ function runControl() {
     else {
       $('ledState').innerHTML = s.seq ? '<span class="err">sequencer mode (power-on): LEDs may be on</span>'
         : (s.uv ? '<span class="err">UV ON</span>' : '<span class="ok">off</span>') + (s.g || s.b ? ' <span class="warn">(green/blue on)</span>' : '');
-      $('ledCurRb').textContent = s.cur.join(' / ');
+      $('ledCurRb').textContent = s.inv ? `${s.cur.join(' / ')}  (register ${s.raw.join('/')}, PWM inverted)` : `${s.raw.join(' / ')}${s.inv === false ? ' (PWM normal)' : ''}`;
     }
     $('btnLedOn').disabled = !led.dev; $('btnLedRead').disabled = !led.dev; $('btnLedOff').disabled = !led.dev;
     renderOut();
