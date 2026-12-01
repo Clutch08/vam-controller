@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VAM calibration</title>
+<script>
+  // Projector view: go black before anything else is parsed, so the projector never flashes white.
+  if (new URLSearchParams(location.search).get('view') === 'output') {
+    document.documentElement.dataset.view = 'output';
+    document.documentElement.style.background = '#000';
+  }
+</script>
+<style>
+  /* ---------- projector (output) view: only a canvas, nothing else ---------- */
+  html[data-view=output], html[data-view=output] body {
+    margin: 0; padding: 0; background: #000; overflow: hidden; cursor: none;
+    width: 100%; height: 100%; user-select: none;
+  }
+  html[data-view=output] #ctl { display: none !important; }
+  html[data-view=output] canvas#out {
+    display: block; position: fixed; left: 0; top: 0; width: 100vw; height: 100vh;
+    image-rendering: pixelated; /* no filter, no transform, ever */
+  }
+
+  /* ---------- control view ---------- */
+  :root { --bg:#14161a; --card:#1d2026; --line:#2e333b; --fg:#e4e6ea; --mut:#8b929c;
+          --acc:#5aa9e6; --warn:#e6b85a; --err:#e66a5a; --ok:#6ac48a; }
+  html:not([data-view=output]) body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.4 system-ui, "Segoe UI", sans-serif;
+  }
+  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .ver { color:var(--mut); font-weight:400; font-size:12px; }
+  #lamp { margin-left:auto; padding:6px 14px; border-radius:6px; font-weight:700; letter-spacing:.03em; }
+  #lamp.off { background:#25292f; color:var(--mut); }
+  #lamp.on  { background:#7a1f1a; color:#fff; box-shadow:0 0 0 2px var(--err); }
+  #lamp.lost{ background:#4a3a14; color:var(--warn); }
+  main { display:grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap:12px; padding:12px 16px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .wide { grid-column: 1 / -1; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin:0 0 10px; font-weight:600; }
+  label { display:inline-flex; flex-direction:column; gap:2px; font-size:12px; color:var(--mut); margin:0 10px 8px 0; }
+  label.inline { flex-direction:row; align-items:center; gap:6px; color:var(--fg); font-size:13px; }
+  input[type=text], input[type=number], textarea, select {
+    background:#0f1114; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:5px 7px; font:inherit; font-size:13px;
+  }
+  input[type=number] { width:90px; }
+  input.wide, textarea { width:100%; box-sizing:border-box; }
+  fieldset { border:0; padding:0; margin:0; min-width:0; }
+  fieldset:disabled { opacity:.55; }
+  button { background:#2a3039; color:var(--fg); border:1px solid #3a414c; border-radius:6px; padding:7px 14px; font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:#1f4f78; border-color:#2f6fa5; }
+  button.go { background:#1f6a3d; border-color:#2f9a5a; font-weight:700; font-size:16px; padding:10px 26px; }
+  button.danger { background:#6a2320; border-color:#a5372f; font-weight:700; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
+  .hint { color:var(--mut); font-size:12px; margin:6px 0 0; }
+  .tabs { display:flex; gap:4px; margin-bottom:12px; }
+  .tabs button { border-radius:6px 6px 0 0; }
+  .tabs button.active { background:#1f4f78; border-color:#2f6fa5; }
+  .panel[hidden] { display:none; }
+  dl.kv { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin:6px 0 0; font-size:13px; }
+  dl.kv dt { color:var(--mut); }
+  dl.kv dd { margin:0; font-family: ui-monospace, Consolas, monospace; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+  #msgs div { margin:3px 0; font-size:13px; }
+  #big { display:flex; gap:24px; align-items:center; flex-wrap:wrap; min-height:110px; }
+  #bigNum { font: 700 64px/1 ui-monospace, Consolas, monospace; min-width:220px; }
+  #bigLabel { font-size:20px; font-weight:600; }
+  #bigSub { color:var(--mut); margin-top:4px; }
+  #lgBox { font: 700 30px/1 ui-monospace, Consolas, monospace; background:#0f1114; border:1px dashed var(--acc); border-radius:6px; padding:8px 14px; }
+  #mon { background:#000; border:2px solid #333; display:block; image-rendering:pixelated; }
+  #mon.ledon { border-color: var(--err); }
+  #monWrap { margin-left:auto; text-align:right; }
+  #preview { background:#000; border:1px solid var(--line); display:block; margin-top:6px; image-rendering:pixelated; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { border-bottom:1px solid var(--line); padding:3px 6px; text-align:left; white-space:nowrap; }
+  th { color:var(--mut); font-weight:600; position:sticky; top:0; background:var(--card); }
+  .tablewrap { max-height:320px; overflow:auto; }
+  code { font-family: ui-monospace, Consolas, monospace; background:#0f1114; padding:1px 4px; border-radius:3px; }
+</style>
+</head>
+<body>
+<div id="ctl">
+<header>
+  <h1>VAM calibration <span class="ver">v0.2 · gray sweep · cure-depth exposure · UV LED</span></h1>
+  <div id="lamp" class="off">PROJECTOR: NOT CONNECTED</div>
+</header>
+<main>
+
+  <!-- 1. projector window -->
+  <section class="card">
+    <h2>1 · Projector window</h2>
+    <div class="row">
+      <button id="btnOpen" class="primary">Open projector window</button>
+      <button id="btnBlack">Force black</button>
+    </div>
+    <dl class="kv" id="outStatus">
+      <dt>Link</dt><dd id="stLink">—</dd>
+      <dt>Output size</dt><dd id="stSize">—</dd>
+      <dt>Pixel ratio</dt><dd id="stDpr">—</dd>
+      <dt>Fullscreen</dt><dd id="stFs">—</dd>
+      <dt>Visible</dt><dd id="stVis">—</dd>
+      <dt>Last readback</dt><dd id="stRb">—</dd>
+    </dl>
+    <p class="hint">Once it opens on the projector, <b>click inside the projector window once</b> (or focus it and press <code>F</code>) to go fullscreen,
+      then move the mouse back to the laptop. Keep the cursor away from the top edge of the projector screen, because Chrome shows an exit button there.
+      Windows display scaling for the projector must be 100 % (pixel ratio 1).</p>
+    <label class="inline" style="margin-top:8px"><input type="checkbox" id="allowNoFs"> allow runs without fullscreen (dry tests only)</label>
+  </section>
+
+  <!-- 1b. projector USB / LED -->
+  <section class="card">
+    <h2>1b · Projector USB · UV LED (WebHID)</h2>
+    <div class="row">
+      <button id="btnHid" class="primary">Connect projector USB</button>
+      <button id="btnLedOff" class="danger">LEDs off</button>
+    </div>
+    <fieldset id="fsLed">
+      <label>UV current (0–255)<input type="number" id="ledCur" value="110" min="0" max="255" step="1"></label>
+      <button id="btnLedOn" type="button">UV on</button>
+      <button id="btnLedRead" type="button">Read back</button>
+      <div><label class="inline"><input type="checkbox" id="ledGate" checked> UV LED on only during runs (on at countdown, off when the run ends)</label></div>
+    </fieldset>
+    <dl class="kv">
+      <dt>USB</dt><dd id="hidSt">not connected</dd>
+      <dt>LED state</dt><dd id="ledState">—</dd>
+      <dt>Current R/G/B</dt><dd id="ledCurRb">—</dd>
+    </dl>
+    <p class="hint">UV is LED slot 1 (the “red” channel). At power-on the projector drives all LEDs from its sequencer;
+      <b>Connect</b> switches every LED off and takes manual control, like dlp.py’s Connect().
+      In Chrome’s device chooser pick the DLPC350 entry.</p>
+  </section>
+
+  <!-- 2. metadata -->
+  <section class="card">
+    <h2>2 · Run metadata (goes into every log row)</h2>
+    <fieldset id="fsMeta">
+      <label>Projector ID<input type="text" id="mProj" placeholder="e.g. PRO4500-A"></label>
+      <label>LED setting<input type="text" id="mLed" placeholder="e.g. 110"></label>
+      <label>LAP %<input type="text" id="mLap" placeholder="e.g. 0.05"></label>
+      <label>Batch<input type="text" id="mBatch" placeholder="e.g. GelMA-1130"></label>
+      <label style="display:flex">Notes<input type="text" id="mNotes" class="wide"></label>
+    </fieldset>
+  </section>
+
+  <!-- 3. pattern -->
+  <section class="card">
+    <h2>3 · Pattern (projector input pixels)</h2>
+    <fieldset id="fsPat">
+      <div class="row">
+        <label class="inline"><input type="radio" name="pat" value="full" checked> Full field</label>
+        <label class="inline"><input type="radio" name="pat" value="rect"> Rectangle</label>
+        <label class="inline"><input type="radio" name="pat" value="cyl"> Cylinder band</label>
+      </div>
+      <div id="patRect" hidden>
+        <label>Width<input type="number" id="rW" value="200" min="1" step="1"></label>
+        <label>Height<input type="number" id="rH" value="200" min="1" step="1"></label>
+        <label>x (left)<input type="number" id="rX" value="0" min="0" step="1"></label>
+        <label>y (top)<input type="number" id="rY" value="0" min="0" step="1"></label>
+        <button id="btnCenter" type="button">Centre it</button>
+      </div>
+      <div id="patCyl" hidden>
+        <label>Diameter (px)<input type="number" id="cD" value="200" min="1" step="1"></label>
+        <label>Axis x (blank = centre)<input type="number" id="cAx" placeholder="centre" step="1"></label>
+        <label>y (top)<input type="number" id="cY" value="0" min="0" step="1"></label>
+        <label>Height (blank = to bottom)<input type="number" id="cH" placeholder="full" min="1" step="1"></label>
+        <p class="hint">Uniform band of width = diameter, centred on the rotation-axis column. That is the envelope of a centred cylinder's sinogram at every angle, so a stationary vial gets a known dose.</p>
+      </div>
+    </fieldset>
+    <div id="patDesc" class="hint"></div>
+    <canvas id="preview" width="240" height="150"></canvas>
+  </section>
+
+  <!-- 4. modes -->
+  <section class="card wide">
+    <h2>4 · Mode</h2>
+    <div class="tabs">
+      <button data-tab="exp" class="active">Exposure (cure depth)</button>
+      <button data-tab="sweep">Gray sweep (power meter)</button>
+      <button data-tab="man">Manual</button>
+    </div>
+
+    <div class="panel" id="tab-exp">
+      <fieldset id="fsExp">
+        <label>Gray (0–255)<input type="number" id="eGray" value="255" min="0" max="255" step="1"></label>
+        <label style="min-width:280px">T queue, s (one per vial, comma-separated)<input type="text" id="eTs" value="10, 20, 30, 45, 60" class="wide"></label>
+        <label class="inline"><input type="checkbox" id="beep" checked> beep</label>
+      </fieldset>
+      <div class="row">
+        <button id="btnArm" class="primary">Arm</button>
+        <button id="btnGo" class="go" disabled>GO (Space)</button>
+        <button id="btnDisarm" disabled>Disarm</button>
+        <button id="btnAbortE" class="danger" disabled>ABORT (Esc)</button>
+      </div>
+    </div>
+
+    <div class="panel" id="tab-sweep" hidden>
+      <fieldset id="fsSweep">
+        <label style="min-width:280px">Levels: list and/or ranges a:step:b (b always included)<input type="text" id="sLevels" value="0:4:255" class="wide"></label>
+        <label>Hold per level, s<input type="number" id="sHold" value="60" min="0.1" step="any"></label>
+        <label>Black between, s<input type="number" id="sGap" value="5" min="0" step="any"></label>
+      </fieldset>
+      <div id="sweepInfo" class="hint"></div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnSweep" class="go">Start sweep</button>
+        <button id="btnAbortS" class="danger" disabled>ABORT (Esc)</button>
+      </div>
+      <p class="hint">During each black gap, type the label shown (e.g. <code>l g8</code>) into the power-meter logger. Readings from the gap get the upcoming label, so trim transitions in analysis.</p>
+    </div>
+
+    <div class="panel" id="tab-man" hidden>
+      <fieldset id="fsMan">
+        <label>Gray (0–255)<input type="number" id="manGray" value="128" min="0" max="255" step="1"></label>
+      </fieldset>
+      <div class="row">
+        <button id="btnManShow" class="primary">Show</button>
+        <button id="btnManBlack" class="danger">Black</button>
+      </div>
+      <p class="hint">Holds the pattern until Black. Logged as mode “manual”, with the measured on-time.</p>
+    </div>
+  </section>
+
+  <!-- 5. status -->
+  <section class="card wide">
+    <h2>5 · Status</h2>
+    <div id="big">
+      <div id="bigNum">—</div>
+      <div><div id="bigLabel">Idle</div><div id="bigSub"></div></div>
+      <div id="lgWrap" hidden><div class="hint">type into power-meter logger:</div><div class="row"><span id="lgBox"></span><button id="btnCopyLg">Copy</button></div></div>
+      <div id="monWrap">
+        <div class="hint">Projector monitor (what the page draws, scaled)</div>
+        <canvas id="mon" width="320" height="200"></canvas>
+        <div id="monTxt" class="hint"></div>
+      </div>
+    </div>
+    <div id="msgs"></div>
+  </section>
+
+  <!-- 6. log -->
+  <section class="card wide">
+    <h2>6 · Run log <span id="logCount" class="hint"></span></h2>
+    <div class="row">
+      <button id="btnCsv" class="primary">Download CSV</button>
+      <button id="btnClear">Clear log…</button>
+      <span class="hint">The log is also kept in this browser (localStorage) so a reload doesn't lose it.</span>
+    </div>
+    <div class="tablewrap"><table id="logTable"><thead></thead><tbody></tbody></table></div>
+  </section>
+</main>
+</div>
+
+<script>
+'use strict';
+const IS_OUTPUT = document.documentElement.dataset.view === 'output';
+const VERSION = 'calibration.html v0.2';
+
+/* =====================================================================
+   PROJECTOR (OUTPUT) WINDOW
+   - one canvas sized to the window in device pixels
+   - draws rgb(v,v,v) with fillRect, nothing else (no filter, no smoothing, no scaling)
+   - does its own timing in requestAnimationFrame and reports back
+   ===================================================================== */
+function runOutput() {
+  document.getElementById('ctl').remove();
+  document.title = 'VAM output';
+  const cv = document.createElement('canvas');
+  cv.id = 'out';
+  document.body.appendChild(cv);
+  const ctx = cv.getContext('2d', { alpha: false, colorSpace: 'srgb' });
+
+  let W = 0, H = 0, dpr = window.devicePixelRatio || 1;
+  let fsSince = null;
+  let shown = { gray: 0, rect: null };
+  let job = null;
+  let lastReadback = null;
+  let wakeLock = null;
+
+  const post = (m) => {
+    const c = window.opener;
+    if (c && !c.closed) c.postMessage(Object.assign({ __vam: 1 }, m), '*');
+  };
+
+  function paint(s) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.filter = 'none';
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = 'rgb(0,0,0)';
+    ctx.fillRect(0, 0, W, H);
+    if (s.gray > 0) {
+      const g = s.gray | 0;
+      ctx.fillStyle = `rgb(${g},${g},${g})`;
+      if (s.rect) ctx.fillRect(s.rect.x, s.rect.y, s.rect.w, s.rect.h);
+      else ctx.fillRect(0, 0, W, H);
+    }
+    shown = s;
+  }
+
+  // Sample the canvas back: rect centre + 4 corners, and one pixel outside the rect.
+  function readback(s) {
+    if (!W || !H) return null;
+    const r = s.rect || { x: 0, y: 0, w: W, h: H };
+    const cl = (v, a, b) => Math.max(a, Math.min(b, v));
+    const x0 = cl(r.x, 0, W - 1), y0 = cl(r.y, 0, H - 1);
+    const x1 = cl(r.x + r.w - 1, 0, W - 1), y1 = cl(r.y + r.h - 1, 0, H - 1);
+    const pts = [[(x0 + x1) >> 1, (y0 + y1) >> 1], [x0, y0], [x1, y0], [x0, y1], [x1, y1]];
+    const inside = pts.map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3)));
+    let outside = null;
+    if (s.rect) {
+      const cand = [[x0 - 1, y0], [x1 + 1, y0], [x0, y0 - 1], [x0, y1 + 1]]
+        .find(([x, y]) => x >= 0 && y >= 0 && x < W && y < H);
+      if (cand) outside = Array.from(ctx.getImageData(cand[0], cand[1], 1, 1).data.slice(0, 3));
+    }
+    const want = s.gray | 0;
+    const okIn = inside.every(p => p[0] === want && p[1] === want && p[2] === want);
+    const okOut = !outside || (outside[0] === 0 && outside[1] === 0 && outside[2] === 0);
+    return { want, inside: inside[0], outside, ok: okIn && okOut };
+  }
+
+  function sendState() {
+    post({
+      type: 'state', W, H, dpr,
+      fs: !!document.fullscreenElement, fsSince,
+      vis: document.visibilityState,
+      screen: { w: screen.width, h: screen.height },
+      shown, busy: !!job, readback: lastReadback,
+    });
+  }
+
+  function setSize(w, h) {
+    dpr = window.devicePixelRatio || 1;
+    if (w === W && h === H) return;
+    W = w; H = h;
+    cv.width = W; cv.height = H;   // resizing clears the canvas -> repaint
+    paint(shown);
+    sendState();
+  }
+  // Exact device-pixel size of the canvas box when the browser supports it.
+  try {
+    const ro = new ResizeObserver((entries) => {
+      const e = entries[0];
+      if (e.devicePixelContentBoxSize) {
+        const b = e.devicePixelContentBoxSize[0];
+        setSize(b.inlineSize, b.blockSize);
+      } else {
+        setSize(Math.round(e.contentRect.width * devicePixelRatio), Math.round(e.contentRect.height * devicePixelRatio));
+      }
+    });
+    ro.observe(cv, { box: 'device-pixel-content-box' });
+  } catch (_) {
+    const f = () => setSize(Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio));
+    addEventListener('resize', f); f();
+  }
+
+  async function goFullscreen() {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    } catch (_) {}
+    try { if ('wakeLock' in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+  }
+  addEventListener('click', goFullscreen);
+  addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') goFullscreen(); });
+  addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('fullscreenchange', () => {
+    fsSince = document.fullscreenElement ? Date.now() : null;
+    sendState();
+  });
+  document.addEventListener('visibilitychange', sendState);
+
+  // ---- timed exposure ----
+  function median(a) {
+    if (!a.length) return 1000 / 60;
+    const s = a.slice().sort((x, y) => x - y);
+    return s[s.length >> 1];
+  }
+
+  function startJob(m) {
+    if (job) finish(performance.now(), 'superseded');
+    job = {
+      id: m.id, gray: m.gray | 0, rect: m.rect || null,
+      Tms: (m.T == null) ? Infinity : m.T * 1000,
+      frames: 0, gaps: [], maxGap: 0, t0: null, last: null, rb: null,
+    };
+    requestAnimationFrame(firstFrame);
+  }
+
+  function firstFrame(t) {
+    if (!job) return;
+    paint({ gray: job.gray, rect: job.rect });
+    job.t0 = t; job.last = t; job.frames = 1;
+    job.perfOn = performance.now();
+    job.wallOn = Date.now();
+    if (isFinite(job.Tms)) {
+      // Safety net: if rAF stalls (window hidden/minimised), still turn off.
+      job.safety = setTimeout(() => job && finish(performance.now(), 'rAF-stall-safety-off'), job.Tms + 1000);
+    }
+    post({ type: 'on', id: job.id, wallOn: job.wallOn });
+    sendState();
+    requestAnimationFrame(loop);
+  }
+
+  function loop(t) {
+    if (!job) return;
+    const gap = t - job.last;
+    job.last = t;
+    if (gap > job.maxGap) job.maxGap = gap;
+    job.gaps.push(gap);
+    if (job.gaps.length > 600) job.gaps.shift();
+    const iv = median(job.gaps);
+    // Turn off on the frame whose start is closest to T (error ≤ half a frame).
+    if ((t - job.t0) + iv / 2 >= job.Tms) { finish(t, 'ok'); return; }
+    job.frames++;
+    if (job.frames === 3) job.rb = readback(shown);   // pattern already on screen; never on the first frame
+    requestAnimationFrame(loop);
+  }
+
+  function finish(t, status) {
+    const j = job;
+    job = null;
+    clearTimeout(j.safety);
+    paint({ gray: 0, rect: null });
+    const perfOff = performance.now();
+    if (!j.rb && j.t0 != null) j.rb = null;
+    if (j.rb) lastReadback = j.rb;
+    post({
+      type: 'done', id: j.id, status,
+      started: j.t0 != null,
+      T_meas_s: j.t0 != null ? (t - j.t0) / 1000 : 0,
+      T_perf_s: j.t0 != null ? (perfOff - j.perfOn) / 1000 : 0,
+      frames: j.t0 != null ? j.frames : 0,
+      frame_ms: median(j.gaps),
+      max_gap_ms: j.maxGap,
+      wallOn: j.wallOn || null, wallOff: Date.now(),
+      readback: j.rb,
+      W, H, dpr, fs: !!document.fullscreenElement,
+    });
+    sendState();
+  }
+
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || !m.__vam || e.source !== window.opener) return;
+    if (m.type === 'expose') startJob(m);
+    else if (m.type === 'abort' || m.type === 'black') {
+      if (job) finish(performance.now(), m.type === 'abort' ? 'aborted' : 'stopped');
+      else { paint({ gray: 0, rect: null }); sendState(); }
+    } else if (m.type === 'ping') sendState();
+  });
+
+  paint(shown);
+  setInterval(sendState, 500);
+  sendState();
+}
+
+/* =====================================================================
+   CONTROL WINDOW
+   ===================================================================== */
+function runControl() {
+  const $ = (id) => document.getElementById(id);
+  let out = null;              // WindowProxy of projector window
+  let ost = null;              // last state from projector
+  let lastSeen = 0;
+  let jobSeq = 0;
+  const pending = new Map();   // job id -> {resolve, onOn}
+  let run = null;              // {kind, ac, ...} while something is running
+  let phase = null;            // {label, sub, endAt, num}
+  let armed = null;            // exposure queue state
+  let audio = null;
+
+  /* ---------- persistence ---------- */
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('vamcal.' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem('vamcal.' + k, JSON.stringify(v)); } catch (_) {} },
+  };
+  const persistIds = ['mProj', 'mLed', 'mLap', 'mBatch', 'mNotes', 'rW', 'rH', 'rX', 'rY', 'cD', 'cAx', 'cY', 'cH',
+    'eGray', 'eTs', 'sLevels', 'sHold', 'sGap', 'manGray', 'ledCur'];
+  const saved = store.get('fields', {});
+  for (const id of persistIds) {
+    if (saved[id] != null) $(id).value = saved[id];
+    $(id).addEventListener('input', () => { saved[id] = $(id).value; store.set('fields', saved); refresh(); });
+  }
+  const savedPat = store.get('pat', 'full');
+  document.querySelectorAll('input[name=pat]').forEach(r => {
+    r.checked = r.value === savedPat;
+    r.addEventListener('change', () => { store.set('pat', patType()); refresh(); });
+  });
+  $('beep').checked = store.get('beep', true);
+  $('beep').addEventListener('change', () => store.set('beep', $('beep').checked));
+
+  /* ---------- messaging ---------- */
+  function send(m) {
+    if (!out || out.closed) return false;
+    out.postMessage(Object.assign({ __vam: 1 }, m), '*');
+    return true;
+  }
+  const connected = () => out && !out.closed && (Date.now() - lastSeen) < 2000;
+
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || !m.__vam) return;
+    if (e.source !== out) out = e.source;   // reconnect after a reload of this page
+    lastSeen = Date.now();
+    if (m.type === 'state') { ost = m; renderOut(); }
+    else if (m.type === 'on') {
+      const p = pending.get(m.id);
+      if (p && p.onOn) p.onOn(m);
+    } else if (m.type === 'done') {
+      const p = pending.get(m.id);
+      pending.delete(m.id);
+      if (m.readback) ost = Object.assign(ost || {}, { readback: m.readback });
+      if (p) p.resolve(m);
+      renderOut();
+    }
+  });
+
+  // If the projector window disappears mid-exposure, resolve pending jobs as lost.
+  setInterval(() => {
+    if (pending.size && !connected() && Date.now() - lastSeen > 3000) {
+      for (const [id, p] of pending) p.resolve({ id, status: 'lost-output', started: false, T_meas_s: NaN, T_perf_s: NaN, frames: 0 });
+      pending.clear();
+    }
+    renderOut();
+  }, 500);
+
+  function expose(gray, rect, T, onOn) {
+    const id = ++jobSeq;
+    return new Promise((resolve) => {
+      pending.set(id, { resolve, onOn });
+      if (!send({ type: 'expose', id, gray, rect, T })) {
+        pending.delete(id);
+        resolve({ id, status: 'no-output', started: false, T_meas_s: 0, T_perf_s: 0, frames: 0 });
+      }
+    });
+  }
+
+  /* ---------- open projector window ---------- */
+  $('btnOpen').addEventListener('click', async () => {
+    let feat = 'popup,width=960,height=600';
+    let note = '';
+    if ('getScreenDetails' in window) {
+      try {
+        const sd = await window.getScreenDetails();
+        const s = sd.screens.find(x => !x.isPrimary);
+        if (s) feat = `popup,left=${s.availLeft},top=${s.availTop},width=${s.availWidth},height=${s.availHeight}`;
+        else note = 'Only one screen detected: is the projector connected and set to “Extend”?';
+      } catch (err) { note = 'Screen placement not permitted; drag the window to the projector by hand.'; }
+    } else note = 'This browser can’t place windows on a screen; drag it to the projector by hand.';
+    const url = location.href.split('#')[0].split('?')[0] + '?view=output';
+    const w = window.open(url, 'vam_output', feat);
+    if (!w) { msg('err', 'Popup blocked (the permission prompt can eat the click). Click “Open projector window” again, or allow popups for this page.'); return; }
+    out = w;
+    if (note) msg('warn', note);
+    msg('', 'Projector window opened. Click inside it once to go fullscreen, then bring the mouse back.');
+  });
+
+  $('btnBlack').addEventListener('click', () => { send({ type: 'black' }); });
+
+  function renderOut() {
+    const c = connected();
+    $('stLink').innerHTML = c ? '<span class="ok">connected</span>' : (out && !out.closed ? '<span class="warn">waiting…</span>' : '<span class="err">not open</span>');
+    if (ost && c) {
+      $('stSize').textContent = `${ost.W} × ${ost.H} device px  (screen ${ost.screen.w}×${ost.screen.h})`;
+      $('stDpr').innerHTML = ost.dpr === 1 ? '<span class="ok">1</span>' : `<span class="err">${ost.dpr}: set Windows scaling of the projector display to 100 %</span>`;
+      const age = ost.fsSince ? (Date.now() - ost.fsSince) / 1000 : 0;
+      $('stFs').innerHTML = ost.fs ? (age < 5 ? `<span class="warn">yes (${age.toFixed(0)} s; Chrome's exit hint may still be showing)</span>` : '<span class="ok">yes</span>') : '<span class="err">no</span>';
+      $('stVis').innerHTML = ost.vis === 'visible' ? '<span class="ok">visible</span>' : `<span class="err">${ost.vis}</span>`;
+      const rb = ost.readback;
+      $('stRb').innerHTML = rb ? (rb.ok ? `<span class="ok">${rb.inside.join(',')} = ${rb.want} ✓</span>` : `<span class="err">got ${rb.inside.join(',')} want ${rb.want}${rb.outside ? ' (outside ' + rb.outside.join(',') + ')' : ''}</span>`) : '—';
+    } else {
+      for (const id of ['stSize', 'stDpr', 'stFs', 'stVis']) $(id).textContent = '—';
+    }
+    const lamp = $('lamp');
+    if (!c) { lamp.className = out && !out.closed ? 'lost' : 'off'; lamp.textContent = out && !out.closed ? 'PROJECTOR: NO SIGNAL FROM WINDOW' : 'PROJECTOR: NOT CONNECTED'; }
+    else if (ost && ost.shown && ost.shown.gray > 0) { lamp.className = 'on'; lamp.textContent = `PROJECTOR: ON · gray ${ost.shown.gray}${ost.shown.rect ? ' · rect' : ' · full'}`; }
+    else { lamp.className = 'off'; lamp.textContent = 'PROJECTOR: BLACK'; }
+    if (led.state && led.state.uv) { lamp.className = 'on'; lamp.textContent += ' · UV LED ON'; }
+    drawPreview();
+    drawMonitor();
+  }
+
+  /* ---------- pattern ---------- */
+  const patType = () => document.querySelector('input[name=pat]:checked').value;
+  const intOf = (id) => { const v = $(id).value.trim(); if (v === '') return null; const n = Number(v); return Number.isFinite(n) ? Math.round(n) : NaN; };
+
+  function resolvePattern() {
+    const W = ost && ost.W, H = ost && ost.H;
+    const t = patType();
+    if (t === 'full') return { ok: true, rect: null, desc: 'full' };
+    let x, y, w, h, desc;
+    if (t === 'rect') {
+      w = intOf('rW'); h = intOf('rH'); x = intOf('rX'); y = intOf('rY');
+      if ([w, h, x, y].some(v => v == null || Number.isNaN(v))) return { ok: false, err: 'rectangle: fill in width, height, x, y' };
+      desc = `rect w${w} h${h} x${x} y${y}`;
+    } else {
+      const d = intOf('cD'); let ax = intOf('cAx'); y = intOf('cY') ?? 0; h = intOf('cH');
+      if (d == null || Number.isNaN(d) || d < 1) return { ok: false, err: 'cylinder: diameter needed' };
+      if (ax == null || h == null) {
+        if (!W) return { ok: false, err: 'cylinder: open the projector window first (centre/full height need its size)' };
+      }
+      if (ax == null) ax = W / 2;
+      if (h == null) h = H - y;
+      x = Math.round(ax - d / 2); w = d;
+      desc = `cyl d${d} axis${ax} x${x} y${y} h${h}`;
+    }
+    if (w < 1 || h < 1) return { ok: false, err: 'pattern width/height must be ≥ 1' };
+    let warn = null;
+    if (W && (x < 0 || y < 0 || x + w > W || y + h > H)) warn = `pattern extends beyond the ${W}×${H} output and will be clipped`;
+    return { ok: true, rect: { x, y, w, h }, desc, warn };
+  }
+
+  $('btnCenter').addEventListener('click', () => {
+    if (!ost) { msg('warn', 'Open the projector window first, so its size is known.'); return; }
+    const w = intOf('rW'), h = intOf('rH');
+    $('rX').value = Math.round((ost.W - w) / 2); $('rY').value = Math.round((ost.H - h) / 2);
+    for (const id of ['rX', 'rY']) { saved[id] = $(id).value; }
+    store.set('fields', saved); refresh();
+  });
+
+  function drawPreview() {
+    const cv = $('preview'), g = cv.getContext('2d');
+    const W = (ost && ost.W) || 1280, H = (ost && ost.H) || 800;
+    const s = Math.min(240 / W, 150 / H);
+    cv.width = Math.max(1, Math.round(W * s)); cv.height = Math.max(1, Math.round(H * s));
+    g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height);
+    g.strokeStyle = '#333'; g.strokeRect(0.5, 0.5, cv.width - 1, cv.height - 1);
+    const p = resolvePattern();
+    g.fillStyle = '#5aa9e6';
+    if (p.ok) {
+      if (!p.rect) g.fillRect(0, 0, cv.width, cv.height);
+      else g.fillRect(p.rect.x * s, p.rect.y * s, Math.max(1, p.rect.w * s), Math.max(1, p.rect.h * s));
+    }
+    if (patType() === 'cyl') {
+      const ax = intOf('cAx') ?? W / 2;
+      g.strokeStyle = '#e6b85a'; g.setLineDash([3, 3]);
+      g.beginPath(); g.moveTo(ax * s, 0); g.lineTo(ax * s, cv.height); g.stroke(); g.setLineDash([]);
+    }
+    $('patDesc').innerHTML = (p.ok ? `<code>${p.desc}</code>` : `<span class="err">${p.err}</span>`) + (p.warn ? ` <span class="warn">${p.warn}</span>` : '') +
+      (ost ? ` · output ${W}×${H}` : ' · preview assumes 1280×800 until the projector window reports its size');
+  }
+
+  /* ---------- readiness ---------- */
+  function readiness() {
+    const errs = [], warns = [];
+    if (!connected()) errs.push('projector window not connected');
+    else {
+      if (!ost.fs && !$('allowNoFs').checked) errs.push('projector window is not fullscreen (click inside it)');
+      if (ost.vis !== 'visible') errs.push('projector window is not visible');
+      if (ost.dpr !== 1) warns.push(`pixel ratio ${ost.dpr} ≠ 1, so pixels won't map 1:1`);
+      if (ost.fs && ost.fsSince && Date.now() - ost.fsSince < 5000) warns.push('fullscreen entered <5 s ago; Chrome’s “Press Esc” hint may still be on the projector');
+    }
+    if (pending.size) errs.push('an exposure is still running');
+    return { errs, warns };
+  }
+
+  /* ---------- UI helpers ---------- */
+  function msg(cls, text) {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+    $('msgs').prepend(d);
+    while ($('msgs').children.length > 8) $('msgs').lastChild.remove();
+  }
+  function setPhase(p) { phase = p; renderPhase(); }
+  function renderPhase() {
+    if (!phase) { $('bigNum').textContent = '—'; $('bigLabel').textContent = 'Idle'; $('bigSub').textContent = ''; $('lgWrap').hidden = true; return; }
+    if (phase.endAt) {
+      const rem = Math.max(0, (phase.endAt - Date.now()) / 1000);
+      $('bigNum').textContent = rem >= 10 ? rem.toFixed(0) + ' s' : rem.toFixed(1) + ' s';
+    } else $('bigNum').textContent = phase.num ?? '';
+    $('bigLabel').textContent = phase.label || '';
+    $('bigSub').textContent = typeof phase.sub === 'function' ? phase.sub() : (phase.sub || '');
+    if (phase.lg) { $('lgWrap').hidden = false; $('lgBox').textContent = phase.lg; } else $('lgWrap').hidden = true;
+  }
+  setInterval(renderPhase, 100);
+  $('btnCopyLg').addEventListener('click', () => { try { navigator.clipboard.writeText($('lgBox').textContent); } catch (_) {} });
+
+  function beep(freq = 880, ms = 120) {
+    if (!$('beep').checked) return;
+    try {
+      audio = audio || new AudioContext();
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = freq; g.gain.value = 0.15;
+      o.connect(g).connect(audio.destination);
+      o.start(); o.stop(audio.currentTime + ms / 1000);
+    } catch (_) {}
+  }
+
+  function sleep(ms, signal) {
+    return new Promise((res, rej) => {
+      if (signal.aborted) return rej(new Error('cancel'));
+      const id = setTimeout(res, ms);
+      signal.addEventListener('abort', () => { clearTimeout(id); rej(new Error('cancel')); }, { once: true });
+    });
+  }
+
+  function lockInputs(on) {
+    for (const id of ['fsMeta', 'fsPat', 'fsExp', 'fsSweep', 'fsMan', 'fsLed']) $(id).disabled = on;
+    document.querySelectorAll('.tabs button').forEach(b => b.disabled = on);
+  }
+
+  function snapshotMeta() {
+    return { projector_id: $('mProj').value.trim(), led_setting: $('mLed').value.trim(), LAP_pct: $('mLap').value.trim(),
+             batch: $('mBatch').value.trim(), notes: $('mNotes').value.trim() };
+  }
+
+  /* ---------- tabs ---------- */
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
+    for (const t of ['exp', 'sweep', 'man']) $('tab-' + t).hidden = t !== b.dataset.tab;
+  }));
+
+  /* ---------- log ---------- */
+  const COLS = ['timestamp', 'projector_id', 'led_setting', 'mode', 'gray', 'pattern', 'T_set_s', 'T_measured_s', 'LAP_pct', 'batch', 'notes',
+    // extras (after the samples.csv columns)
+    'status', 'led_usb', 'frames', 'frame_ms', 'max_frame_gap_ms', 'T_perfnow_s', 'end_timestamp', 'queue_item', 'output_px', 'dpr', 'fullscreen', 'readback', 'page_version'];
+  let log = store.get('log', []);
+
+  function isoLocal(ms) {
+    const d = new Date(ms), p = (n, k = 2) => String(n).padStart(k, '0');
+    const off = -d.getTimezoneOffset(), sg = off >= 0 ? '+' : '-';
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}` +
+      `${sg}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`;
+  }
+  const fx = (v, n) => Number.isFinite(v) ? v.toFixed(n) : '';
+
+  function addLog(meta, mode, gray, pat, Tset, r, item) {
+    const rb = r.readback;
+    const row = {
+      timestamp: isoLocal(r.wallOn || Date.now()),
+      projector_id: meta.projector_id, led_setting: meta.led_setting, mode, gray, pattern: pat.desc,
+      T_set_s: Tset == null ? '' : String(Tset),
+      T_measured_s: r.started ? fx(r.T_meas_s, 3) : '0',
+      LAP_pct: meta.LAP_pct, batch: meta.batch, notes: meta.notes,
+      status: r.status, led_usb: r.led || '', frames: r.frames ?? '', frame_ms: fx(r.frame_ms, 2), max_frame_gap_ms: fx(r.max_gap_ms, 1),
+      T_perfnow_s: r.started ? fx(r.T_perf_s, 3) : '0',
+      end_timestamp: r.wallOff ? isoLocal(r.wallOff) : '',
+      queue_item: item || '',
+      output_px: r.W ? `${r.W}x${r.H}` : '', dpr: r.dpr ?? '', fullscreen: r.fs ?? '',
+      readback: rb ? `${rb.inside.join(' ')}${rb.ok ? ' ok' : ' MISMATCH'}` : '',
+      page_version: VERSION,
+    };
+    log.push(row);
+    store.set('log', log);
+    renderLog();
+    if (rb && !rb.ok) msg('err', `Canvas readback mismatch: wanted ${rb.want}, got ${rb.inside.join(',')}`);
+    if (r.max_gap_ms > 50) msg('warn', `Frame gap of ${fx(r.max_gap_ms, 0)} ms during this run (dropped frames; timing still measured).`);
+    return row;
+  }
+
+  function renderLog() {
+    $('logCount').textContent = `(${log.length} rows)`;
+    const show = ['timestamp', 'mode', 'gray', 'pattern', 'T_set_s', 'T_measured_s', 'frames', 'status', 'projector_id', 'led_setting', 'LAP_pct', 'batch', 'queue_item', 'readback', 'notes'];
+    $('logTable').tHead.innerHTML = '<tr>' + show.map(c => `<th>${c}</th>`).join('') + '</tr>';
+    const tb = $('logTable').tBodies[0];
+    tb.innerHTML = '';
+    for (const r of log.slice(-200).reverse()) {
+      const tr = document.createElement('tr');
+      for (const c of show) {
+        const td = document.createElement('td');
+        td.textContent = c === 'timestamp' ? String(r[c]).slice(0, 19).replace('T', ' ') : r[c];
+        if (c === 'status' && r[c] !== 'ok') td.className = 'warn';
+        tr.appendChild(td);
+      }
+      tb.appendChild(tr);
+    }
+  }
+
+  $('btnCsv').addEventListener('click', () => {
+    const esc = (v) => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const csv = [COLS.join(',')].concat(log.map(r => COLS.map(c => esc(r[c])).join(','))).join('\r\n') + '\r\n';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    a.download = `vam_runs_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+  $('btnClear').addEventListener('click', () => {
+    if (run || armed) { msg('warn', 'Not while a run is armed or active.'); return; }
+    if (!confirm(`Delete all ${log.length} log rows from this browser? Download the CSV first if you need it.`)) return;
+    log = []; store.set('log', log); renderLog();
+  });
+
+  /* ---------- parsing ---------- */
+  function parseTs(s) {
+    const v = s.split(/[,;\s]+/).filter(Boolean).map(Number);
+    if (!v.length || v.some(x => !Number.isFinite(x) || x <= 0)) return null;
+    return v;
+  }
+  function parseLevels(s) {
+    const out = [];
+    for (const tok of s.split(/[,;\s]+/).filter(Boolean)) {
+      const m = tok.match(/^(\d+):(\d+):(\d+)$/);
+      if (m) {
+        const a = +m[1], st = +m[2], b = +m[3];
+        if (st < 1) return null;
+        for (let v = a; v <= b; v += st) out.push(v);
+        if (out[out.length - 1] !== b) out.push(b);
+      } else if (/^\d+$/.test(tok)) out.push(+tok);
+      else return null;
+    }
+    if (!out.length || out.some(v => v < 0 || v > 255)) return null;
+    return out;
+  }
+  function grayOf(id) { const n = Number($(id).value); return Number.isInteger(n) && n >= 0 && n <= 255 ? n : null; }
+  const fmtDur = (s) => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${s.toFixed(1)} s`;
+
+  /* ---------- PROJECTOR USB (WebHID): same packets as dlp.py ---------- */
+  // Packet: [0x40 write | 0xC0 read, seq, len_lo, len_hi, com2, com1, data...] padded to 64,
+  // sent as HID report 0 to the DLPC350's vendor collection (usage page 0xFF00).
+  const led = { dev: null, q: Promise.resolve(), waiters: [], state: null };
+
+  function onReport(e) {
+    const b = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+    const w = led.waiters.shift();
+    if (w) w(b);
+  }
+  function nextReport(ms) {
+    return new Promise((res) => {
+      const f = (b) => { clearTimeout(t); res(b); };
+      const t = setTimeout(() => { const i = led.waiters.indexOf(f); if (i >= 0) led.waiters.splice(i, 1); res(null); }, ms);
+      led.waiters.push(f);
+    });
+  }
+  function hidCmd(mode, com1, com2, data = []) {
+    const run = async () => {
+      if (!led.dev) throw new Error('projector USB not connected');
+      const len = data.length + 2;
+      const buf = new Uint8Array(64);
+      buf.set([mode === 'r' ? 0xC0 : 0x40, 0x00, len & 0xff, (len >> 8) & 0xff, com2, com1, ...data]);
+      const rp = nextReport(300);
+      await led.dev.sendReport(0, buf);
+      const rep = await rp;
+      await new Promise(r => setTimeout(r, 20));
+      if (mode === 'r' && !rep) throw new Error(`no reply to read ${com1.toString(16)}:${com2.toString(16)}`);
+      if (rep && (rep[0] & 0x20)) throw new Error(`projector reported an error for ${com1.toString(16)}:${com2.toString(16)}`);
+      return rep;
+    };
+    const p = led.q.then(run, run);
+    led.q = p.catch(() => {});
+    return p;
+  }
+  async function ledOff() { await hidCmd('w', 0x1A, 0x07, [0]); await ledRead(); }
+  async function ledUvOn(cur) {
+    await hidCmd('w', 0x1A, 0x05, [1]);
+    await hidCmd('w', 0x0B, 0x01, [cur, 0, 0]);   // [red(UV), green, blue]
+    await hidCmd('w', 0x1A, 0x07, [0b001]);       // bit0 = red/UV
+    await ledRead();
+  }
+  async function ledRead() {
+    const en = (await hidCmd('r', 0x1A, 0x07))[4];
+    const c = await hidCmd('r', 0x0B, 0x01);
+    led.state = { en, seq: !!(en & 8), uv: !!(en & 8) || !!(en & 1), g: !!(en & 2), b: !!(en & 4), cur: [c[4], c[5], c[6]] };
+    renderLed();
+    return led.state;
+  }
+  function ledDesc() {
+    const s = led.state;
+    if (!led.dev || !s) return '';
+    if (s.seq) return `sequencer(0x${s.en.toString(16)}) cur ${s.cur.join('/')}`;
+    const on = [s.uv && 'UV', s.g && 'G', s.b && 'B'].filter(Boolean).join('+') || 'all off';
+    return `manual ${on} cur ${s.cur.join('/')}`;
+  }
+  function renderLed() {
+    $('hidSt').innerHTML = led.dev ? `<span class="ok">connected</span> (${led.dev.productName || 'DLPC350'})` : ('hid' in navigator ? '<span class="warn">not connected</span>' : '<span class="err">WebHID unavailable (use Chrome/Edge)</span>');
+    const s = led.state;
+    if (!led.dev || !s) { $('ledState').textContent = '—'; $('ledCurRb').textContent = '—'; }
+    else {
+      $('ledState').innerHTML = s.seq ? '<span class="err">sequencer mode (power-on): LEDs may be on</span>'
+        : (s.uv ? '<span class="err">UV ON</span>' : '<span class="ok">off</span>') + (s.g || s.b ? ' <span class="warn">(green/blue on)</span>' : '');
+      $('ledCurRb').textContent = s.cur.join(' / ');
+    }
+    $('btnLedOn').disabled = !led.dev; $('btnLedRead').disabled = !led.dev; $('btnLedOff').disabled = !led.dev;
+    renderOut();
+  }
+  async function hidAdopt(d, switchOff) {
+    try {
+      if (!d.opened) await d.open();
+      if (led.dev !== d) d.addEventListener('inputreport', onReport);
+      led.dev = d;
+      if (switchOff) await ledOff(); else await ledRead();
+      msg('ok', switchOff ? 'Projector USB connected; all LEDs switched off (manual control).' : 'Projector USB reconnected.');
+    } catch (err) { msg('err', 'Projector USB: ' + err.message); }
+    renderLed();
+  }
+  $('btnHid').addEventListener('click', async () => {
+    if (!('hid' in navigator)) return msg('err', 'WebHID is not available in this browser. Use Chrome or Edge.');
+    try {
+      const ds = await navigator.hid.requestDevice({ filters: [{ vendorId: 0x0451, productId: 0x6401, usagePage: 0xFF00 }] });
+      if (ds.length) await hidAdopt(ds[0], true);
+    } catch (err) { msg('err', 'Projector USB: ' + err.message); }
+  });
+  $('btnLedOff').addEventListener('click', () => ledOff().catch(e => msg('err', 'LEDs off failed: ' + e.message)));
+  $('btnLedRead').addEventListener('click', () => ledRead().catch(e => msg('err', 'Read back failed: ' + e.message)));
+  $('btnLedOn').addEventListener('click', async () => {
+    const cur = Number($('ledCur').value);
+    if (!Number.isInteger(cur) || cur < 0 || cur > 255) return msg('err', 'Current must be an integer 0–255.');
+    if (!connected() || !ost.fs) msg('warn', 'Projector window is not fullscreen: the projector shows the Mac desktop, and UV now goes through it.');
+    try { await ledUvOn(cur); setLedField(cur); msg('warn', `UV LED on, current ${cur}.`); }
+    catch (e) { msg('err', 'UV on failed: ' + e.message); }
+  });
+  function setLedField(cur) { $('mLed').value = String(cur); saved.mLed = $('mLed').value; store.set('fields', saved); }
+  if ('hid' in navigator) {
+    navigator.hid.addEventListener('disconnect', (e) => { if (e.device === led.dev) { led.dev = null; led.state = null; msg('warn', 'Projector USB disconnected.'); renderLed(); } });
+    navigator.hid.getDevices().then(ds => { const d = ds.find(x => x.vendorId === 0x0451 && x.productId === 0x6401); if (d) hidAdopt(d, false); });
+  }
+
+  // LED gating around runs. Returns the LED readback string for the log.
+  async function gateOn() {
+    if (!$('ledGate').checked) return led.dev ? (await ledRead().then(ledDesc).catch(() => '')) : '';
+    if (!led.dev) { msg('warn', 'LED gating is on but projector USB isn’t connected: the LED was not switched.'); return ''; }
+    const cur = Number($('ledCur').value);
+    await ledUvOn(cur);
+    setLedField(cur);
+    return ledDesc();
+  }
+  async function gateOff() {
+    if ($('ledGate').checked && led.dev) { try { await ledOff(); } catch (e) { msg('err', 'Could not switch the LED off: ' + e.message + '. Use LEDs off or uv.py off.'); } }
+  }
+
+  function drawMonitor() {
+    const cv = $('mon'), g = cv.getContext('2d');
+    const W = (ost && ost.W) || 1280, H = (ost && ost.H) || 800;
+    const s = Math.min(320 / W, 220 / H);
+    const cw = Math.max(1, Math.round(W * s)), ch = Math.max(1, Math.round(H * s));
+    if (cv.width !== cw) cv.width = cw;
+    if (cv.height !== ch) cv.height = ch;
+    g.fillStyle = '#000'; g.fillRect(0, 0, cw, ch);
+    const c = connected();
+    const sh = c && ost.shown;
+    if (sh && sh.gray > 0) {
+      g.fillStyle = `rgb(${sh.gray},${sh.gray},${sh.gray})`;
+      if (sh.rect) g.fillRect(sh.rect.x * s, sh.rect.y * s, Math.max(1, sh.rect.w * s), Math.max(1, sh.rect.h * s));
+      else g.fillRect(0, 0, cw, ch);
+    }
+    const uv = !!(led.state && led.state.uv);
+    cv.classList.toggle('ledon', uv);
+    $('monTxt').textContent = !c ? 'projector window not connected'
+      : `${sh && sh.gray > 0 ? 'gray ' + sh.gray + (sh.rect ? ` rect ${sh.rect.w}×${sh.rect.h} @ ${sh.rect.x},${sh.rect.y}` : ' full field') : 'black'} · ${W}×${H}` +
+        (led.dev ? ` · UV LED ${uv ? 'ON' : 'off'}` : ' · LED unknown (USB not connected)');
+  }
+
+  /* ---------- EXPOSURE MODE ---------- */
+  function setExpButtons() {
+    const busy = !!run;
+    $('btnArm').disabled = !!armed || busy;
+    $('btnGo').disabled = !armed || busy;
+    $('btnDisarm').disabled = !armed || busy;
+    $('btnAbortE').disabled = !(run && run.kind === 'exp');
+    $('btnSweep').disabled = busy || !!armed;
+    $('btnAbortS').disabled = !(run && run.kind === 'sweep');
+    $('btnManShow').disabled = busy || !!armed;
+    $('btnManBlack').disabled = !(run && run.kind === 'man');
+  }
+
+  $('btnArm').addEventListener('click', () => {
+    const gray = grayOf('eGray');
+    const Ts = parseTs($('eTs').value);
+    const pat = resolvePattern();
+    if (gray == null) return msg('err', 'Gray must be an integer 0–255.');
+    if (!Ts) return msg('err', 'T queue: positive numbers separated by commas.');
+    if (!pat.ok) return msg('err', pat.err);
+    const rd = readiness();
+    if (rd.errs.length) return msg('err', 'Cannot arm: ' + rd.errs.join('; '));
+    rd.warns.forEach(w => msg('warn', w));
+    if (pat.warn) msg('warn', pat.warn);
+    try { audio = audio || new AudioContext(); } catch (_) {}
+    armed = { gray, Ts, pat, i: 0, meta: snapshotMeta() };
+    lockInputs(true);
+    showArmed();
+    setExpButtons();
+  });
+
+  function showArmed(extra) {
+    const a = armed;
+    setPhase({ num: 'READY', label: `Vial ${a.i + 1}/${a.Ts.length}: gray ${a.gray}, T = ${a.Ts[a.i]} s, ${a.pat.desc}`,
+      sub: (extra ? extra + ' · ' : '') + (a.i === 0 ? 'Place the vial, then press GO (or Space).' : 'Place the NEXT vial, then press GO (or Space).') });
+  }
+
+  $('btnDisarm').addEventListener('click', disarm);
+  function disarm() {
+    armed = null; lockInputs(false); setPhase(null); setExpButtons();
+  }
+
+  async function go() {
+    if (!armed || run) return;
+    const rd = readiness();
+    if (rd.errs.length) { msg('err', 'Cannot start: ' + rd.errs.join('; ')); return; }
+    rd.warns.forEach(w => msg('warn', w));
+    const a = armed, T = a.Ts[a.i], item = `${a.i + 1}/${a.Ts.length}`;
+    const ac = new AbortController();
+    run = { kind: 'exp', ac };
+    setExpButtons();
+    let ledStr = '';
+    try {
+      ledStr = await gateOn();
+      for (const n of [3, 2, 1]) {
+        setPhase({ num: String(n), label: `Starting vial ${item}`, sub: `gray ${a.gray}, T = ${T} s` });
+        beep(660);
+        await sleep(1000, ac.signal);
+      }
+    } catch (err) {
+      await gateOff();
+      run = null; showArmed(err.message === 'cancel' ? 'Countdown cancelled, nothing was projected.' : 'LED error: ' + err.message); setExpButtons(); return;
+    }
+    beep(1320, 200);
+    setPhase({ num: '…', label: `EXPOSING vial ${item}`, sub: `gray ${a.gray}, T = ${T} s` });
+    run.exposing = true;
+    const r = await expose(a.gray, a.pat.rect, T, () => {
+      setPhase({ endAt: Date.now() + T * 1000, label: `EXPOSING vial ${item}`, sub: `gray ${a.gray}, T set ${T} s · ${a.pat.desc}` });
+    });
+    await gateOff();
+    beep(440, 350);
+    r.led = ledStr;
+    const row = addLog(a.meta, 'exposure', a.gray, a.pat, T, r, item);
+    run = null;
+    const res = `Vial ${item}: ${r.status}, T measured ${row.T_measured_s} s (${row.frames} frames).`;
+    msg(r.status === 'ok' ? 'ok' : 'warn', res);
+    if (r.status === 'ok') a.i++;
+    if (a.i >= a.Ts.length) {
+      disarm();
+      setPhase({ num: 'DONE', label: `Queue finished (${a.Ts.length} vials).`, sub: res });
+    } else {
+      showArmed(r.status === 'ok' ? res : res + ' This vial was only partly exposed. Replace it; the same T will repeat.');
+    }
+    setExpButtons();
+  }
+  $('btnGo').addEventListener('click', go);
+
+  function abort() {
+    if (!run) return;
+    run.ac.abort();
+    send({ type: 'abort' });
+  }
+  $('btnAbortE').addEventListener('click', abort);
+  $('btnAbortS').addEventListener('click', abort);
+
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { abort(); send({ type: 'black' }); return; }
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (e.code === 'Space' && armed && !run && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) { e.preventDefault(); go(); }
+  });
+
+  /* ---------- GRAY SWEEP ---------- */
+  function sweepInfo() {
+    const lv = parseLevels($('sLevels').value), hold = Number($('sHold').value), gap = Number($('sGap').value);
+    if (!lv) { $('sweepInfo').innerHTML = '<span class="err">Levels: e.g. 0:4:255 or 0, 16, 32, 255</span>'; return null; }
+    if (!(hold > 0) || !(gap >= 0)) { $('sweepInfo').innerHTML = '<span class="err">Hold must be > 0, gap ≥ 0</span>'; return null; }
+    const total = lv.length * (hold + gap);
+    $('sweepInfo').textContent = `${lv.length} levels: ${lv.length > 12 ? lv.slice(0, 6).join(', ') + ' … ' + lv.slice(-3).join(', ') : lv.join(', ')} · total ≈ ${fmtDur(total)}`;
+    return { lv, hold, gap };
+  }
+
+  $('btnSweep').addEventListener('click', async () => {
+    const sp = sweepInfo();
+    const pat = resolvePattern();
+    if (!sp) return;
+    if (!pat.ok) return msg('err', pat.err);
+    const rd = readiness();
+    if (rd.errs.length) return msg('err', 'Cannot start sweep: ' + rd.errs.join('; '));
+    rd.warns.forEach(w => msg('warn', w));
+    try { audio = audio || new AudioContext(); } catch (_) {}
+    const meta = snapshotMeta();
+    const ac = new AbortController();
+    run = { kind: 'sweep', ac };
+    lockInputs(true); setExpButtons();
+    const { lv, hold, gap } = sp;
+    const tEnd = () => Date.now();
+    let k = 0, okAll = true, ledStr = '';
+    try {
+      ledStr = await gateOn();
+      for (k = 0; k < lv.length; k++) {
+        const g = lv[k], item = `${k + 1}/${lv.length}`;
+        const remain = () => `level ${item} · sweep remaining ≈ ${fmtDur((lv.length - k) * (hold + gap))}`;
+        // black gap: tell the user which label to type
+        send({ type: 'black' });
+        setPhase({ endAt: tEnd() + gap * 1000, label: `BLACK · next: gray ${g}`, sub: remain, lg: `l g${g}` });
+        beep(660);
+        await sleep(gap * 1000, ac.signal);
+        // hold
+        setPhase({ num: '…', label: `GRAY ${g}`, sub: remain, lg: `l g${g}` });
+        const r = await expose(g, pat.rect, hold, () => setPhase({ endAt: Date.now() + hold * 1000, label: `GRAY ${g}  (hold)`, sub: remain, lg: `l g${g}` }));
+        r.led = ledStr;
+        addLog(meta, 'sweep', g, pat, hold, r, item);
+        if (r.status !== 'ok') { okAll = false; msg('warn', `Sweep stopped at gray ${g}: ${r.status}`); break; }
+      }
+    } catch (err) { okAll = false; msg('warn', err.message === 'cancel' ? `Sweep aborted during the black gap before level ${k + 1}.` : 'Sweep stopped: ' + err.message); }
+    send({ type: 'black' });
+    await gateOff();
+    run = null; lockInputs(false); setExpButtons();
+    beep(440, 350);
+    setPhase({ num: okAll ? 'DONE' : 'STOPPED', label: okAll ? `Sweep finished: ${lv.length} levels.` : 'Sweep stopped.', sub: 'Projector is black. Type a final label (e.g. l end) in the logger if useful.', lg: okAll ? 'l end' : null });
+  });
+
+  /* ---------- MANUAL ---------- */
+  $('btnManShow').addEventListener('click', async () => {
+    const gray = grayOf('manGray'), pat = resolvePattern();
+    if (gray == null) return msg('err', 'Gray must be an integer 0–255.');
+    if (!pat.ok) return msg('err', pat.err);
+    const rd = readiness();
+    if (rd.errs.length) return msg('err', 'Cannot show: ' + rd.errs.join('; '));
+    rd.warns.forEach(w => msg('warn', w));
+    const meta = snapshotMeta();
+    run = { kind: 'man', ac: new AbortController() };
+    lockInputs(true); setExpButtons();
+    let ledStr = '';
+    try { ledStr = await gateOn(); }
+    catch (err) { run = null; lockInputs(false); setExpButtons(); return msg('err', 'LED error: ' + err.message); }
+    const t0 = Date.now();
+    setPhase({ num: 'ON', label: `MANUAL · gray ${gray}`, sub: () => `${pat.desc} · on for ${((Date.now() - t0) / 1000).toFixed(1)} s` });
+    const r = await expose(gray, pat.rect, null);
+    await gateOff();
+    r.led = ledStr;
+    addLog(meta, 'manual', gray, pat, null, r, '');
+    run = null; lockInputs(false); setExpButtons();
+    setPhase({ num: 'OFF', label: `Manual gray ${gray} off`, sub: `on for ${fx(r.T_meas_s, 3)} s` });
+  });
+  $('btnManBlack').addEventListener('click', () => send({ type: 'black' }));
+
+  /* ---------- go ---------- */
+  function refresh() {
+    $('patRect').hidden = patType() !== 'rect';
+    $('patCyl').hidden = patType() !== 'cyl';
+    drawPreview(); sweepInfo();
+  }
+  if (!window.isSecureContext && location.protocol !== 'file:') msg('warn', 'Not a secure context: screen placement and wake lock need https or localhost.');
+  if (!/Chrome|Edg/.test(navigator.userAgent)) msg('warn', 'Use Chrome or Edge.');
+  // A projector window left open from before a reload reconnects by itself: it keeps
+  // posting its state to window.opener, and the message handler adopts it as `out`.
+  renderLog(); refresh(); renderLed(); setExpButtons();
+}
+
+if (IS_OUTPUT) runOutput(); else runControl();
+</script>
+</body>
+</html>
