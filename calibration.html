@@ -85,7 +85,7 @@
 <body>
 <div id="ctl">
 <header>
-  <h1>VAM calibration <span class="ver">v0.4 · gray sweep · cure-depth exposure · UV LED · stage</span></h1>
+  <h1>VAM calibration <span class="ver">v0.5 · gray sweep · cure-depth exposure · UV LED · stage · live pattern edits</span></h1>
   <div id="lamp" class="off">PROJECTOR: NOT CONNECTED</div>
 </header>
 <main>
@@ -246,7 +246,9 @@
         <button id="btnManShow" class="primary">Show</button>
         <button id="btnManBlack" class="danger">Black</button>
       </div>
-      <p class="hint">Holds the pattern until Black. Logged as mode “manual”, with the measured on-time.</p>
+      <p class="hint">Holds the pattern until Black. While it is on, change the gray or the pattern (section 3) and the projector updates immediately.
+        Logged as mode “manual”, with the measured on-time and the final pattern.</p>
+      <p class="hint">For printing (slicer, sinogram, angle-locked frames) use the <a href="print.html" style="color:var(--acc)">print page</a>.</p>
     </div>
   </section>
 
@@ -283,7 +285,7 @@
 <script>
 'use strict';
 const IS_OUTPUT = document.documentElement.dataset.view === 'output';
-const VERSION = 'calibration.html v0.4';
+const VERSION = 'calibration.html v0.5';
 
 /* =====================================================================
    PROJECTOR (OUTPUT) WINDOW
@@ -480,6 +482,10 @@ function runOutput() {
       if (job) finish(performance.now(), m.type === 'abort' ? 'aborted' : 'stopped');
       else { paint({ gray: 0, rect: null }); sendState(); }
     } else if (m.type === 'ping') sendState();
+    else if (m.type === 'update') {
+      // live edit while a pattern is on (manual mode): same timing job, new gray/rect
+      if (job) { job.gray = m.gray | 0; job.rect = m.rect || null; paint({ gray: job.gray, rect: job.rect }); sendState(); }
+    }
     else if (m.type === 'fullscreen') {
       goFullscreen().then(() => post({ type: 'fsResult', ok: !!document.fullscreenElement }));
     }
@@ -1202,23 +1208,34 @@ function runControl() {
     if (rd.errs.length) return msg('err', 'Cannot show: ' + rd.errs.join('; '));
     rd.warns.forEach(w => msg('warn', w));
     const meta = snapshotMeta();
-    run = { kind: 'man', ac: new AbortController() };
-    lockInputs(true); setExpButtons();
+    run = { kind: 'man', ac: new AbortController(), gray, pat, edited: false };
+    lockInputs(true); $('fsPat').disabled = false; $('fsMan').disabled = false; setExpButtons();
     let ledStr = '';
     try { ledStr = await gateOn(); }
     catch (err) { run = null; lockInputs(false); setExpButtons(); return msg('err', 'LED error: ' + err.message); }
     const t0 = Date.now();
-    setPhase({ num: 'ON', label: `MANUAL · gray ${gray}`, sub: () => `${pat.desc} · on for ${((Date.now() - t0) / 1000).toFixed(1)} s` });
+    const R = run;
+    setPhase({ num: 'ON', label: `MANUAL · live`, sub: () => `gray ${R.gray} · ${R.pat.desc} · on for ${((Date.now() - t0) / 1000).toFixed(1)} s · edit pattern/gray now to adjust` });
     const r = await expose(gray, pat.rect, null);
     await gateOff();
     r.led = ledStr;
-    addLog(meta, 'manual', gray, pat, null, r, '');
+    const finalPat = Object.assign({}, R.pat, { desc: R.pat.desc + (R.edited ? ' (edited live)' : '') });
+    addLog(meta, 'manual', R.gray, finalPat, null, r, '');
     run = null; lockInputs(false); setExpButtons();
     setPhase({ num: 'OFF', label: `Manual gray ${gray} off`, sub: `on for ${fx(r.T_meas_s, 3)} s` });
   });
   $('btnManBlack').addEventListener('click', () => send({ type: 'black' }));
 
   /* ---------- go ---------- */
+  function liveUpdate() {
+    if (!run || run.kind !== 'man') return;
+    const gray = grayOf('manGray'), pat = resolvePattern();
+    if (gray == null || !pat.ok) return;
+    run.gray = gray; run.pat = pat; run.edited = true;
+    send({ type: 'update', gray, rect: pat.rect });
+  }
+  for (const id of ['rW', 'rH', 'rX', 'rY', 'cD', 'cAx', 'cY', 'cH', 'manGray']) $(id).addEventListener('input', liveUpdate);
+  document.querySelectorAll('input[name=pat]').forEach(r => r.addEventListener('change', liveUpdate));
   function refresh() {
     $('patRect').hidden = patType() !== 'rect';
     $('patCyl').hidden = patType() !== 'cyl';

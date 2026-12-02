@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VAM print</title>
+<script>
+  if (new URLSearchParams(location.search).get('view') === 'output') {
+    document.documentElement.dataset.view = 'output';
+    document.documentElement.style.background = '#000';
+  }
+</script>
+<style>
+  html[data-view=output], html[data-view=output] body { margin:0; padding:0; background:#000; overflow:hidden; cursor:none; width:100%; height:100%; user-select:none; }
+  html[data-view=output] #ctl { display:none !important; }
+  html[data-view=output] canvas#out { display:block; position:fixed; left:0; top:0; width:100vw; height:100vh; image-rendering:pixelated; }
+
+  :root { --bg:#14161a; --card:#1d2026; --line:#2e333b; --fg:#e4e6ea; --mut:#8b929c; --acc:#5aa9e6; --warn:#e6b85a; --err:#e66a5a; --ok:#6ac48a; }
+  html:not([data-view=output]) body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, "Segoe UI", sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .ver { color:var(--mut); font-weight:400; font-size:12px; }
+  header a { color:var(--acc); font-size:13px; }
+  #lamp { margin-left:auto; padding:6px 14px; border-radius:6px; font-weight:700; letter-spacing:.03em; }
+  #lamp.off { background:#25292f; color:var(--mut); } #lamp.on { background:#7a1f1a; color:#fff; box-shadow:0 0 0 2px var(--err); }
+  main { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:12px; padding:12px 16px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; min-width:0; }
+  .wide { grid-column:1 / -1; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin:0 0 10px; font-weight:600; }
+  h3 { font-size:12px; color:var(--mut); margin:12px 0 6px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  label { display:inline-flex; flex-direction:column; gap:2px; font-size:12px; color:var(--mut); margin:0 10px 8px 0; vertical-align:top; }
+  label.inline { flex-direction:row; align-items:center; gap:6px; color:var(--fg); font-size:13px; }
+  input[type=text], input[type=number], select { background:#0f1114; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:5px 7px; font:inherit; font-size:13px; }
+  input[type=number] { width:84px; }
+  fieldset { border:0; padding:0; margin:0; min-width:0; } fieldset:disabled { opacity:.55; }
+  button { background:#2a3039; color:var(--fg); border:1px solid #3a414c; border-radius:6px; padding:7px 13px; font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); } button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:#1f4f78; border-color:#2f6fa5; }
+  button.go { background:#1f6a3d; border-color:#2f9a5a; font-weight:700; font-size:16px; padding:10px 26px; }
+  button.danger { background:#6a2320; border-color:#a5372f; font-weight:700; }
+  button.on { background:#7a5a14; border-color:var(--warn); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
+  .hint { color:var(--mut); font-size:12px; margin:6px 0 0; }
+  dl.kv { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin:6px 0 0; font-size:13px; }
+  dl.kv dt { color:var(--mut); } dl.kv dd { margin:0; font-family:ui-monospace, Consolas, monospace; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+  code { font-family:ui-monospace, Consolas, monospace; background:#0f1114; padding:1px 4px; border-radius:3px; }
+  canvas.view { background:#000; border:1px solid var(--line); image-rendering:pixelated; display:block; }
+  .views { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-start; }
+  .views figure { margin:0; } .views figcaption { color:var(--mut); font-size:11px; margin-top:3px; }
+  progress { width:100%; height:10px; }
+  #msgs div { margin:3px 0; font-size:13px; }
+  #big { font:700 44px/1.1 ui-monospace, Consolas, monospace; }
+  #drop { border:1px dashed var(--line); border-radius:6px; padding:10px; color:var(--mut); font-size:12px; margin-bottom:8px; }
+  #drop.over { border-color:var(--acc); color:var(--fg); }
+  .kbd { font-family:ui-monospace, monospace; border:1px solid var(--line); border-radius:3px; padding:0 4px; font-size:11px; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { border-bottom:1px solid var(--line); padding:3px 6px; text-align:left; white-space:nowrap; }
+  th { color:var(--mut); font-weight:600; position:sticky; top:0; background:var(--card); }
+  .tablewrap { max-height:260px; overflow:auto; }
+</style>
+</head>
+<body>
+<div id="ctl">
+<header>
+  <h1>VAM print <span class="ver" id="ver"></span></h1>
+  <a href="calibration.html">calibration page</a>
+  <div id="lamp" class="off">—</div>
+</header>
+<main>
+
+  <!-- 1. hardware -->
+  <section class="card">
+    <h2>1 · Projector window</h2>
+    <div class="row">
+      <button id="btnOpen" class="primary">Open projector window</button>
+      <button id="btnFs">Fullscreen</button>
+      <button id="btnBlack">Force black</button>
+    </div>
+    <dl class="kv">
+      <dt>Link</dt><dd id="oLink">—</dd>
+      <dt>Output</dt><dd id="oSize">—</dd>
+      <dt>Fullscreen</dt><dd id="oFs">—</dd>
+    </dl>
+    <p class="hint">Pattern mode: set the LCr 4500 display to <b>912 × 1140</b> (System Settings → Displays → Show all resolutions).
+      Video mode: <b>1280 × 800</b>. Browser zoom must be 100 % (<span class="kbd">⌘0</span>). If fullscreen is refused, click once inside the projector window.</p>
+  </section>
+
+  <section class="card">
+    <h2>2 · Projector USB · mode · UV LED</h2>
+    <div class="row">
+      <button id="btnHid" class="primary">Connect projector USB</button>
+      <button id="btnPat">Pattern mode</button>
+      <button id="btnVid">Video mode</button>
+    </div>
+    <div class="row">
+      <label>UV current (dlp.py units)<input type="number" id="ledCur" value="110" min="0" max="255" step="1"></label>
+      <button id="btnLedOn">UV on</button>
+      <button id="btnLedOff" class="danger">LEDs off</button>
+    </div>
+    <dl class="kv">
+      <dt>USB</dt><dd id="pUsb">—</dd>
+      <dt>Mode</dt><dd id="pMode">—</dd>
+      <dt>Input</dt><dd id="pIn">—</dd>
+      <dt>LED</dt><dd id="pLed">—</dd>
+    </dl>
+    <p class="hint">Pattern mode shows each 912 × 1140 frame 1:1 on the mirrors with a linear gray response (no degamma). It needs the 912 × 1140 signal first.</p>
+  </section>
+
+  <section class="card">
+    <h2>3 · Rotation stage (USB)</h2>
+    <div class="row">
+      <button id="btnSt" class="primary">Connect stage</button>
+      <button id="btnStStop" class="danger">STOP stage</button>
+      <label>Speed (deg/s)<input type="number" id="stTestSpeed" value="30" step="any"></label>
+      <button id="btnStRun">Run</button>
+    </div>
+    <div id="stAngle" style="font:700 30px/1.1 ui-monospace,Consolas,monospace">—</div>
+    <dl class="kv"><dt>Status</dt><dd id="stStatus">—</dd><dt>Firmware</dt><dd id="stFw">—</dd></dl>
+  </section>
+
+  <!-- 2. geometry -->
+  <section class="card wide">
+    <h2>4 · Vial geometry (calibrate once per setup; editable while projected)</h2>
+    <div class="row">
+      <button id="btnGeomShow" class="primary">Project alignment pattern</button>
+      <label>Style<select id="gStyle"><option value="outline">outline</option><option value="band">filled band</option><option value="both">band + outline</option></select></label>
+      <label>Gray<input type="number" id="gGray" value="60" min="1" max="255"></label>
+      <span class="hint">Output: <b id="gKey">—</b> (values are stored separately for 912×1140 and 1280×800)</span>
+    </div>
+    <fieldset id="fsGeom">
+      <label>Axis column (centre)<input type="number" id="gCx" step="1"></label>
+      <label>Vial inner width (columns)<input type="number" id="gW" step="1" min="10"></label>
+      <label>Top row<input type="number" id="gTop" step="1" min="0"></label>
+      <label>Bottom row<input type="number" id="gBot" step="1" min="1"></label>
+      <label>Vial inner Ø (mm)<input type="number" id="gD" step="0.01" value="9.5"></label>
+      <label>Diamond odd-row shift<select id="gShift"><option value="0.5">+½ column</option><option value="0">none</option><option value="-0.5">−½ column</option></select></label>
+    </fieldset>
+    <dl class="kv" id="gDerived"></dl>
+    <p class="hint">Align with the alignment pattern on (UV LED on at low current, or white paper at the vial position): the two vertical lines are the vial's
+      inner walls, the centre line is the rotation axis, the horizontal lines limit the printable height. With the cursor outside the inputs:
+      <span class="kbd">←/→</span> axis, <span class="kbd">⇧←/→</span> width, <span class="kbd">↑/↓</span> top row, <span class="kbd">⇧↑/↓</span> bottom row;
+      add <span class="kbd">⌥</span> for steps of 10. One column = vial Ø ÷ width; in pattern mode one row = half a column (diamond mirrors).</p>
+  </section>
+
+  <!-- 3. object -->
+  <section class="card wide">
+    <h2>5 · Object → sinogram</h2>
+    <div id="drop">Drop an <b>.stl</b> here, or <input type="file" id="fStl" accept=".stl"> &nbsp;·&nbsp; or load a sinogram <b>.npz</b>: <input type="file" id="fNpz" accept=".npz"></div>
+    <fieldset id="fsObj">
+      <label>Up axis<select id="oUp"><option>z</option><option>y</option><option>x</option><option>-z</option><option>-y</option><option>-x</option></select></label>
+      <label>Rotate about axis (°)<input type="number" id="oRot" value="0" step="any"></label>
+      <label>Size<select id="oMode"><option value="auto">real size (shrink only if it doesn't fit)</option><option value="fit">fill the vial</option><option value="scale">scale factor</option></select></label>
+      <label>Scale (mm per STL unit)<input type="number" id="oScale" value="1" step="any"></label>
+      <label>Wall margin (mm)<input type="number" id="oMargin" value="0.25" step="0.05" min="0"></label>
+      <label>Vertical position<select id="oPos"><option value="center">centre of printable height</option><option value="bottom">at the bottom</option><option value="top">at the top</option></select></label>
+      <label>Angles<input type="number" id="oAngles" value="360" min="8" max="2880" step="1"></label>
+      <label>Filter<select id="oFilter"><option value="ramp">ramp (filtered back-projection), negatives → 0</option><option value="none">none (plain projections)</option></select></label>
+      <label>Max gray (gain)<input type="number" id="oGain" value="1" min="0.05" max="1" step="0.05"></label>
+    </fieldset>
+    <div class="row">
+      <button id="btnSlice" class="go" disabled>Slice</button>
+      <button id="btnExport" disabled>Download sinogram (.npz)</button>
+      <span id="objInfo" class="hint"></span>
+    </div>
+    <progress id="prog" max="1" value="0" hidden></progress>
+    <div class="views">
+      <figure><canvas id="cTop" class="view" width="180" height="180"></canvas><figcaption>top view, vial circle</figcaption></figure>
+      <figure><canvas id="cSide" class="view" width="180" height="300"></canvas><figcaption>side view in the printable area</figcaption></figure>
+    </div>
+  </section>
+
+  <!-- 4. sinogram -->
+  <section class="card wide">
+    <h2>6 · Sinogram</h2>
+    <div class="row">
+      <label style="min-width:260px">Projection angle<input type="range" id="sK" min="0" max="0" value="0" style="width:260px"></label>
+      <span id="sKtxt" class="hint"></span>
+      <label style="min-width:260px">Sinogram row (height)<input type="range" id="sRow" min="0" max="0" value="0" style="width:260px"></label>
+      <button id="btnStill">Show this frame on the projector</button>
+      <button id="btnSpin">Animate</button>
+    </div>
+    <div class="views">
+      <figure><canvas id="cFrame" class="view" width="200" height="300"></canvas><figcaption>frame at the selected angle (what the projector shows)</figcaption></figure>
+      <figure><canvas id="cSino" class="view" width="200" height="300"></canvas><figcaption>sinogram: across the vial (→) vs angle (↓) at the selected row</figcaption></figure>
+    </div>
+    <dl class="kv" id="sStats"></dl>
+  </section>
+
+  <!-- 5. print -->
+  <section class="card wide">
+    <h2>7 · Print</h2>
+    <fieldset id="fsPrint">
+      <label>Speed (deg/s)<input type="number" id="pSpeed" value="30" step="any" min="1"></label>
+      <label>Exposure time T (s)<input type="number" id="pT" value="60" step="any" min="0.5"></label>
+      <label>Direction<select id="pDir"><option value="1">frames follow +angle</option><option value="-1">reversed</option></select></label>
+      <label>Mirror across vial<select id="pMirror"><option value="0">no</option><option value="1">yes</option></select></label>
+      <label>Angle offset (°)<input type="number" id="pOff" value="0" step="any"></label>
+      <label>Display lead (ms)<input type="number" id="pLead" value="25" step="1"></label>
+      <label class="inline"><input type="checkbox" id="pDry"> dry run (UV LED stays off)</label>
+      <label>Print name / notes<input type="text" id="pNote" style="width:220px"></label>
+    </fieldset>
+    <div class="row">
+      <button id="btnPrint" class="go" disabled>PRINT</button>
+      <button id="btnAbort" class="danger" disabled>ABORT (Esc)</button>
+      <span id="pInfo" class="hint"></span>
+    </div>
+    <div id="big">—</div>
+    <div id="runInfo" class="hint"></div>
+    <div id="msgs"></div>
+    <p class="hint"><b>Direction / mirror / offset:</b> the optics can mirror the image and the stage may turn either way. Print a test part with a clearly
+      asymmetric feature once; if it comes out mirrored or smeared, flip one of these. <b>Display lead</b> shifts frame selection ahead to cover the
+      ~1–2 frame delay between the browser and the mirrors.</p>
+  </section>
+
+  <section class="card wide">
+    <h2>8 · Print log</h2>
+    <div class="row">
+      <button id="btnLogCsv" class="primary">Download log CSV</button>
+      <button id="btnLastJson" disabled>Download last print detail (JSON)</button>
+      <button id="btnLogClear">Clear log…</button>
+    </div>
+    <div class="tablewrap"><table id="logT"><thead></thead><tbody></tbody></table></div>
+  </section>
+</main>
+</div>
+
+<script src="stage.js"></script>
+<script src="dlpc350.js"></script>
+<script src="slicer.js"></script>
+<script>
+'use strict';
+const VERSION = 'print.html v0.1';
+const IS_OUTPUT = document.documentElement.dataset.view === 'output';
+const absNow = () => performance.timeOrigin + performance.now();
+
+/* =====================================================================
+   PROJECTOR (OUTPUT) WINDOW: canvas only. Draws alignment patterns, still frames,
+   and angle-locked sinogram frames chosen from the stage position at every vsync.
+   ===================================================================== */
+function runOutput() {
+  document.getElementById('ctl').remove();
+  document.title = 'VAM output';
+  const cv = document.createElement('canvas'); cv.id = 'out'; document.body.appendChild(cv);
+  const ctx = cv.getContext('2d', { alpha: false, colorSpace: 'srgb' });
+  ctx.imageSmoothingEnabled = false;
+  let W = 0, H = 0, fsSince = null;
+  let scene = { kind: 'black' };
+  let sino = null;           // {frames, nA, nu, nz, x0, y0, mirror}
+  let img = null, img32 = null;
+  let st = null;             // latest stage sample {pos, espMs, recvAbs, dps, speed, running}
+  let offMin = [];           // recent (recvAbs - espMs) for the latency-free clock offset
+  let job = null;
+  const post = (m) => { const c = window.opener; if (c && !c.closed) c.postMessage(Object.assign({ __vam: 1 }, m), '*'); };
+
+  function clear() { ctx.fillStyle = 'rgb(0,0,0)'; ctx.fillRect(0, 0, W, H); }
+  function drawGeom(g) {
+    clear();
+    const v = g.gray | 0, col = `rgb(${v},${v},${v})`;
+    const L = Math.round(g.cx - g.w / 2), R = Math.round(g.cx + g.w / 2);
+    if (g.style !== 'outline') { ctx.fillStyle = col; ctx.fillRect(L, g.top, R - L + 1, g.bot - g.top + 1); }
+    if (g.style !== 'band') {
+      ctx.fillStyle = col;
+      const lw = g.lw || 2;
+      ctx.fillRect(L - lw + 1, g.top, lw, g.bot - g.top + 1);          // inner walls (line just outside the band)
+      ctx.fillRect(R, g.top, lw, g.bot - g.top + 1);
+      ctx.fillRect(L, g.top, R - L + 1, 1); ctx.fillRect(L, g.bot, R - L + 1, 1);   // printable height
+      for (let y = g.top; y <= g.bot; y += 8) ctx.fillRect(Math.round(g.cx), y, 1, 4);   // dashed axis
+    } else {
+      ctx.fillStyle = 'rgb(0,0,0)';
+      for (let y = g.top; y <= g.bot; y += 8) ctx.fillRect(Math.round(g.cx), y, 1, 4);
+    }
+  }
+  function ensureImg() {
+    if (!sino) return;
+    if (!img || img.width !== sino.nu || img.height !== sino.nz) {
+      img = ctx.createImageData(sino.nu, sino.nz);
+      img32 = new Uint32Array(img.data.buffer);
+    }
+  }
+  function drawFrame(k) {
+    ensureImg();
+    const { frames, nu, nz, mirror } = sino;
+    const off = k * nz * nu;
+    for (let r = 0; r < nz; r++) {
+      const src = off + r * nu, dst = r * nu;
+      if (mirror) for (let i = 0; i < nu; i++) { const v = frames[src + nu - 1 - i]; img32[dst + i] = 0xFF000000 | (v << 16) | (v << 8) | v; }
+      else for (let i = 0; i < nu; i++) { const v = frames[src + i]; img32[dst + i] = 0xFF000000 | (v << 16) | (v << 8) | v; }
+    }
+    ctx.putImageData(img, sino.x0, sino.y0);
+  }
+  function paint() {
+    if (scene.kind === 'black') clear();
+    else if (scene.kind === 'geom') drawGeom(scene.g);
+    else if (scene.kind === 'still' && sino) { clear(); drawFrame(scene.k); }
+  }
+
+  // Stage angle at absolute time T (ms): latency-free mapping from the ESP32 clock.
+  function stageAngle(T) {
+    if (!st) return null;
+    const off = Math.min(...offMin);
+    const tEsp = st.espMs + (T - (st.espMs + off));     // ms on the ESP clock "now"
+    const dt = Math.max(0, Math.min(0.25, (tEsp - st.espMs) / 1000));
+    return st.pos * st.dps + (st.running ? st.speed * dt : 0);
+  }
+
+  function loop(t) {
+    if (!job) return;
+    const T = performance.timeOrigin + t;
+    if (job.t0 == null) { job.t0 = T; post({ type: 'printOn', absT0: T }); }
+    const el = T - job.t0;
+    if (el >= job.Tms) return finish('ok', T);
+    const ang = stageAngle(T + job.lead);
+    let k = job.lastK;
+    if (ang != null) {
+      const phi = job.dir * (ang - job.ang0) + job.offset;
+      k = ((Math.round(phi / 360 * sino.nA) % sino.nA) + sino.nA) % sino.nA;
+    }
+    if (job.lastT != null) { const gap = T - job.lastT; if (gap > job.maxGap) job.maxGap = gap; if (gap > 25) job.late++; }
+    job.lastT = T;
+    if (k != null && k !== job.lastK) { drawFrame(k); job.lastK = k; job.changes++; }
+    job.n++;
+    if (job.rec.length < 600000) job.rec.push(Math.round(el * 10) / 10, ang == null ? NaN : Math.round(ang * 1000) / 1000, k == null ? -1 : k);
+    requestAnimationFrame(loop);
+  }
+  function finish(status, T) {
+    const j = job; job = null;
+    clear(); scene = { kind: 'black' };
+    post({ type: 'printDone', status, ms: j.t0 != null ? (T || absNow()) - j.t0 : 0, vsyncs: j.n, frameChanges: j.changes,
+      maxGapMs: j.maxGap, lateFrames: j.late, rec: new Float64Array(j.rec) });
+  }
+
+  function setSize(w, h) {
+    if (w === W && h === H) return;
+    W = w; H = h; cv.width = W; cv.height = H; ctx.imageSmoothingEnabled = false; paint(); sendState();
+  }
+  try {
+    new ResizeObserver((es) => {
+      const e = es[0];
+      if (e.devicePixelContentBoxSize) setSize(e.devicePixelContentBoxSize[0].inlineSize, e.devicePixelContentBoxSize[0].blockSize);
+      else setSize(Math.round(e.contentRect.width * devicePixelRatio), Math.round(e.contentRect.height * devicePixelRatio));
+    }).observe(cv, { box: 'device-pixel-content-box' });
+  } catch (_) { const f = () => setSize(Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio)); addEventListener('resize', f); f(); }
+
+  function sendState() {
+    post({ type: 'state', W, H, dpr: devicePixelRatio, fs: !!document.fullscreenElement, fsSince, vis: document.visibilityState,
+      scene: scene.kind, printing: !!job, hasSino: !!sino, screen: { w: screen.width, h: screen.height } });
+  }
+  async function goFs() {
+    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (_) {}
+    try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {}
+  }
+  addEventListener('click', goFs);
+  addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') goFs(); });
+  addEventListener('contextmenu', e => e.preventDefault());
+  setTimeout(goFs, 300);
+  document.addEventListener('fullscreenchange', () => { fsSince = document.fullscreenElement ? Date.now() : null; sendState(); });
+  document.addEventListener('visibilitychange', sendState);
+
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || !m.__vam || e.source !== window.opener) return;
+    switch (m.type) {
+      case 'black': if (job) finish('stopped'); scene = { kind: 'black' }; paint(); break;
+      case 'geom': if (!job) { scene = { kind: 'geom', g: m.g }; paint(); } break;
+      case 'sino': sino = { frames: new Uint8Array(m.buf), nA: m.nA, nu: m.nu, nz: m.nz, x0: m.x0, y0: m.y0, mirror: !!m.mirror }; img = null; post({ type: 'sinoOk', bytes: m.buf.byteLength }); break;
+      case 'mirror': if (sino) sino.mirror = !!m.mirror; if (!job) paint(); break;
+      case 'still': if (!job && sino) { scene = { kind: 'still', k: m.k }; paint(); } break;
+      case 'stage': {
+        st = m.s;
+        offMin.push(m.s.recvAbs - m.s.espMs); if (offMin.length > 200) offMin.shift();
+        break;
+      }
+      case 'stageReset': offMin = []; st = null; break;
+      case 'print':
+        if (!sino) { post({ type: 'printDone', status: 'no sinogram', ms: 0 }); break; }
+        sino.mirror = !!m.mirror;
+        job = { Tms: m.Tms, dir: m.dir, offset: m.offset, lead: m.lead, ang0: m.ang0, t0: null, lastK: null, lastT: null,
+          n: 0, changes: 0, maxGap: 0, late: 0, rec: [] };
+        scene = { kind: 'print' }; clear();
+        requestAnimationFrame(loop);
+        break;
+      case 'abort': if (job) finish('aborted'); else { scene = { kind: 'black' }; paint(); } break;
+      case 'fullscreen': goFs().then(() => setTimeout(() => post({ type: 'fsResult', ok: !!document.fullscreenElement }), 200)); break;
+      case 'ping': sendState(); break;
+    }
+  });
+  setInterval(sendState, 500);
+  sendState();
+}
+
+/* =====================================================================
+   CONTROL WINDOW
+   ===================================================================== */
+function runControl() {
+  const $ = id => document.getElementById(id);
+  let running = false, lastDetail = null;
+  $('ver').textContent = VERSION.replace('print.html ', '');
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('vamprint.' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem('vamprint.' + k, JSON.stringify(v)); } catch (_) {} },
+  };
+  function msg(cls, text) {
+    const d = document.createElement('div'); d.className = cls;
+    d.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+    $('msgs').prepend(d); while ($('msgs').children.length > 10) $('msgs').lastChild.remove();
+  }
+
+  // ---------------- persisted plain fields ----------------
+  const plain = ['ledCur', 'stTestSpeed', 'gStyle', 'gGray', 'oUp', 'oRot', 'oMode', 'oScale', 'oMargin', 'oPos', 'oAngles', 'oFilter', 'oGain',
+    'pSpeed', 'pT', 'pDir', 'pMirror', 'pOff', 'pLead', 'pNote'];
+  const saved = store.get('fields', {});
+  for (const id of plain) {
+    if (saved[id] != null) $(id).value = saved[id];
+    $(id).addEventListener('input', () => { saved[id] = $(id).value; store.set('fields', saved); });
+    $(id).addEventListener('change', () => { saved[id] = $(id).value; store.set('fields', saved); });
+  }
+
+  // ---------------- output window ----------------
+  let out = null, ost = null, lastSeen = 0, sinoPushPending = false;
+  const send = (m, transfer) => { if (!out || out.closed) return false; out.postMessage(Object.assign({ __vam: 1 }, m), '*', transfer || []); return true; };
+  const linked = () => out && !out.closed && Date.now() - lastSeen < 2000;
+  let printWait = null;
+  addEventListener('message', (e) => {
+    const m = e.data; if (!m || !m.__vam) return;
+    if (e.source !== out) out = e.source;
+    lastSeen = Date.now();
+    if (m.type === 'state') {
+      const keyChanged = !ost || ost.W !== m.W || ost.H !== m.H; ost = m;
+      if (keyChanged) { loadGeom(); pushSinoToOutput(); } else if (sino && !m.hasSino && !sinoPushPending) pushSinoToOutput();
+      renderHw();
+    }
+    else if (m.type === 'fsResult' && !m.ok) msg('warn', 'Chrome refused fullscreen without a click in that window: click once inside the projector window.');
+    else if (m.type === 'printOn') { if (printWait) printWait.onOn(m); }
+    else if (m.type === 'printDone') { if (printWait) printWait.done(m); }
+    else if (m.type === 'sinoOk') { sinoPushPending = false; renderHw(); }
+  });
+  setInterval(renderHw, 500);
+
+  $('btnOpen').addEventListener('click', async () => {
+    let feat = 'popup,width=912,height=700';
+    if ('getScreenDetails' in window) {
+      try {
+        const sd = await window.getScreenDetails();
+        const s = sd.screens.find(x => /LCr|4500/i.test(x.label)) || sd.screens.find(x => !x.isPrimary);
+        if (s) feat = `popup,left=${s.availLeft},top=${s.availTop},width=${s.availWidth},height=${s.availHeight},fullscreen`;
+      } catch (_) {}
+    }
+    const w = window.open(location.href.split('#')[0].split('?')[0] + '?view=output', 'vam_print_output', feat);
+    if (!w) return msg('err', 'Popup blocked: click again or allow pop-ups for this site.');
+    out = w;
+    setTimeout(() => send({ type: 'fullscreen' }), 800);
+  });
+  $('btnFs').addEventListener('click', () => {
+    if (!out || out.closed) return msg('err', 'Open the projector window first.');
+    try { out.postMessage({ __vam: 1, type: 'fullscreen' }, { targetOrigin: '*', delegate: 'fullscreen' }); } catch (_) { send({ type: 'fullscreen' }); }
+  });
+  $('btnBlack').addEventListener('click', () => { geomShown = false; renderGeomBtn(); send({ type: 'black' }); });
+
+  // ---------------- projector USB ----------------
+  const proj = window.VamProjector ? new VamProjector() : null;
+  let inputSig = null;
+  async function refreshProj() {
+    if (!proj || !proj.connected) return;
+    try { inputSig = await proj.inputSignal(); } catch (_) { inputSig = null; }
+    try { await proj.readMode(); await proj.readLed(); } catch (_) {}
+    renderHw();
+  }
+  if (proj) {
+    proj.addEventListener('led', renderHw); proj.addEventListener('mode', renderHw); proj.addEventListener('status', renderHw);
+    proj.autoConnect().then(refreshProj).catch(() => {});
+  }
+  $('btnHid').addEventListener('click', async () => {
+    try { await proj.connect(); await proj.ledOff(); msg('ok', 'Projector USB connected; LEDs switched off.'); await refreshProj(); }
+    catch (e) { if (e.name !== 'NotFoundError') msg('err', 'Projector USB: ' + e.message); }
+  });
+  $('btnPat').addEventListener('click', async () => {
+    try { msg('', 'Setting pattern mode…'); const r = await proj.setPatternMode(); msg('ok', `Pattern mode running (exposure = frame period ${r.periodUs} µs, input ${r.input.width}×${r.input.height} @ ${r.input.vfreqHz} Hz).`); }
+    catch (e) { msg('err', 'Pattern mode: ' + e.message); }
+    refreshProj();
+  });
+  $('btnVid').addEventListener('click', async () => {
+    try { await proj.setVideoMode(); msg('ok', 'Video mode.'); } catch (e) { msg('err', 'Video mode: ' + e.message); }
+    refreshProj();
+  });
+  $('btnLedOn').addEventListener('click', async () => {
+    if (!linked() || !ost.fs) msg('warn', 'Projector window is not fullscreen: UV now shines through whatever the Mac shows there.');
+    try { await proj.ledUv(+$('ledCur').value); msg('warn', `UV LED on (${$('ledCur').value}).`); } catch (e) { msg('err', 'UV on: ' + e.message); }
+  });
+  $('btnLedOff').addEventListener('click', () => proj.ledOff().catch(e => msg('err', 'LEDs off: ' + e.message)));
+
+  // ---------------- stage ----------------
+  const stage = window.VamStage ? new VamStage() : null;
+  if (stage) {
+    stage.addEventListener('status', e => { $('stStatus').textContent = e.detail; renderHw(); });
+    stage.addEventListener('info', renderHw);
+    stage.addEventListener('pos', (e) => {
+      send({ type: 'stage', s: { pos: e.detail.pos, espMs: e.detail.esp / 1000, recvAbs: absNow(), dps: stage.degPerStep, speed: stage.speedDps, running: stage.running } });
+    });
+    stage.addEventListener('line', e => { if (/^(ERR|# stop)/.test(e.detail)) msg('warn', 'Stage: ' + e.detail); });
+    stage.autoConnect().catch(() => {}).finally(renderHw);
+    const tick = () => {
+      if (stage.connected) {
+        const a = stage.angleNow();
+        if (a != null) { const t = Math.floor(a / 360), m = ((a % 360) + 360) % 360; $('stAngle').textContent = `${m.toFixed(1)}°` + (t ? ` (${t >= 0 ? '+' : ''}${t} rev)` : ''); }
+      } else $('stAngle').textContent = '—';
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  $('btnSt').addEventListener('click', async () => {
+    try { if (stage.connected) await stage.disconnect(); else await stage.connect(); } catch (e) { if (e.name !== 'NotFoundError') msg('err', 'Stage: ' + e.message); }
+    renderHw();
+  });
+  $('btnStStop').addEventListener('click', () => stage.stop().catch(e => msg('err', 'Stage: ' + e.message)));
+  $('btnStRun').addEventListener('click', () => stage.run(+$('stTestSpeed').value).catch(e => msg('err', 'Stage: ' + e.message)));
+
+  function renderHw() {
+    const c = linked();
+    $('oLink').innerHTML = c ? '<span class="ok">connected</span>' : (out && !out.closed ? '<span class="warn">waiting…</span>' : '<span class="err">not open</span>');
+    if (c && ost) {
+      const okDims = (ost.W === 912 && ost.H === 1140) || (ost.W === 1280 && ost.H === 800);
+      $('oSize').innerHTML = `<span class="${okDims && ost.dpr === 1 ? 'ok' : 'err'}">${ost.W} × ${ost.H} px, ratio ${+ost.dpr.toFixed(3)}</span>` +
+        (ost.dpr !== 1 ? ' — browser zoom: press ⌘0' : '') + (okDims ? '' : ' — not 912×1140 or 1280×800: not fullscreen or wrong resolution?');
+      $('oFs').innerHTML = ost.fs ? '<span class="ok">yes</span>' : '<span class="err">no (click inside the projector window)</span>';
+    } else { $('oSize').textContent = '—'; $('oFs').textContent = '—'; }
+    $('pUsb').innerHTML = proj && proj.connected ? '<span class="ok">connected</span>' : '<span class="warn">not connected</span>';
+    $('pMode').innerHTML = proj && proj.mode ? (proj.mode === 'pattern' ? '<span class="ok">pattern (linear, 1:1)</span>' : 'video') : '—';
+    $('pIn').textContent = inputSig ? `${inputSig.width} × ${inputSig.height} @ ${inputSig.vfreqHz} Hz (${inputSig.status})` : '—';
+    $('pLed').innerHTML = proj && proj.led ? (proj.led.uv ? `<span class="err">${proj.ledDesc()}</span>` : `<span class="ok">${proj.ledDesc()}</span>`) : '—';
+    for (const id of ['btnPat', 'btnVid', 'btnLedOn', 'btnLedOff']) $(id).disabled = !(proj && proj.connected) || running;
+    $('btnLedOff').disabled = !(proj && proj.connected);
+    $('btnSt').textContent = stage && stage.connected ? 'Disconnect stage' : 'Connect stage';
+    $('btnStRun').disabled = !(stage && stage.connected) || running;
+    if (stage && stage.info) $('stFw').textContent = `${stage.info.fw} · ${stage.info.deg_per_step}°/step`;
+    const uv = proj && proj.led && proj.led.uv;
+    const lamp = $('lamp');
+    const parts = [];
+    parts.push(c ? (ost.printing ? 'PRINTING' : ost.scene === 'black' ? 'BLACK' : ost.scene.toUpperCase()) : 'NO PROJECTOR WINDOW');
+    parts.push(uv ? 'UV ON' : 'UV off');
+    if (stage && stage.running) parts.push('STAGE TURNING');
+    lamp.textContent = parts.join(' · ');
+    lamp.className = uv || (c && ost.printing) ? 'on' : 'off';
+    renderPrintReady();
+  }
+
+  // ---------------- geometry ----------------
+  const GKEYS = ['gCx', 'gW', 'gTop', 'gBot', 'gD', 'gShift'];
+  const DEFAULTS = {
+    '912x1140': { gCx: 456, gW: 300, gTop: 100, gBot: 1040, gD: 9.5, gShift: '0.5' },
+    '1280x800': { gCx: 640, gW: 400, gTop: 40, gBot: 760, gD: 9.5, gShift: '0' },
+  };
+  const geomKey = () => ost ? `${ost.W}x${ost.H}` : (store.get('lastKey', '912x1140'));
+  let geomShown = false;
+  function loadGeom() {
+    const key = geomKey();
+    const all = store.get('geom', {});
+    const g = Object.assign({}, DEFAULTS[key] || DEFAULTS['912x1140'], all[key] || {});
+    for (const k of GKEYS) $(k).value = g[k];
+    $('gKey').textContent = key + (DEFAULTS[key] ? '' : ' (unusual size)');
+    store.set('lastKey', key);
+    geomChanged(false);
+  }
+  function saveGeom() {
+    const all = store.get('geom', {}); const g = {};
+    for (const k of GKEYS) g[k] = $(k).value;
+    all[geomKey()] = g; store.set('geom', all);
+  }
+  function geom() {
+    const key = geomKey(), diamond = key === '912x1140';
+    const cx = +$('gCx').value, w = +$('gW').value, top = +$('gTop').value, bot = +$('gBot').value, D = +$('gD').value;
+    const dx = D / w, dz = diamond ? dx / 2 : dx;
+    return { key, diamond, cx, w, top, bot, D, dx, dz, shift: diamond ? +$('gShift').value : 0, heightMm: (bot - top + 1) * dz };
+  }
+  function geomChanged(user = true) {
+    const g = geom();
+    $('gDerived').innerHTML =
+      `<dt>1 column</dt><dd>${(g.dx * 1000).toFixed(1)} µm at the vial</dd>` +
+      `<dt>1 row</dt><dd>${(g.dz * 1000).toFixed(1)} µm${g.diamond ? ' (diamond: half a column)' : ''}</dd>` +
+      `<dt>Printable height</dt><dd>${g.heightMm.toFixed(2)} mm (${g.bot - g.top + 1} rows)</dd>`;
+    if (user) saveGeom();
+    if (geomShown) send({ type: 'geom', g: { cx: g.cx, w: g.w, top: g.top, bot: g.bot, gray: +$('gGray').value, style: $('gStyle').value } });
+    if (placed) drawPreviews();
+    checkSinoGeom();
+  }
+  for (const k of GKEYS) { $(k).addEventListener('input', () => geomChanged()); }
+  for (const k of ['gGray', 'gStyle']) $(k).addEventListener('input', () => geomChanged(false));
+  function renderGeomBtn() { $('btnGeomShow').textContent = geomShown ? 'Stop alignment pattern' : 'Project alignment pattern'; $('btnGeomShow').classList.toggle('on', geomShown); }
+  $('btnGeomShow').addEventListener('click', () => {
+    if (running) return;
+    geomShown = !geomShown; renderGeomBtn();
+    if (geomShown) geomChanged(false); else send({ type: 'black' });
+  });
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { abortPrint(); return; }
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag) || running) return;
+    const step = e.altKey ? 10 : 1;
+    const bump = (id, d) => { $(id).value = (+$(id).value) + d; geomChanged(); e.preventDefault(); };
+    if (e.key === 'ArrowLeft') bump(e.shiftKey ? 'gW' : 'gCx', -step);
+    else if (e.key === 'ArrowRight') bump(e.shiftKey ? 'gW' : 'gCx', step);
+    else if (e.key === 'ArrowUp') bump(e.shiftKey ? 'gBot' : 'gTop', -step);
+    else if (e.key === 'ArrowDown') bump(e.shiftKey ? 'gBot' : 'gTop', step);
+  });
+
+  // ---------------- object / slicer ----------------
+  let stl = null, stlName = '', placed = null, vox = null, sino = null, sinoGeom = null, sinoInfo = null;
+  function readFile(f) {
+    const r = new FileReader();
+    return new Promise((res, rej) => { r.onload = () => res(r.result); r.onerror = rej; r.readAsArrayBuffer(f); });
+  }
+  async function loadStl(f) {
+    try {
+      stl = VamSlicer.parseSTL(await readFile(f)); stlName = f.name;
+      msg('ok', `Loaded ${f.name}: ${stl.n} triangles (${stl.format}).`);
+      replace();
+    } catch (e) { msg('err', 'STL: ' + e.message); }
+  }
+  $('fStl').addEventListener('change', e => e.target.files[0] && loadStl(e.target.files[0]));
+  $('fNpz').addEventListener('change', e => e.target.files[0] && loadNpz(e.target.files[0]));
+  const drop = $('drop');
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.classList.remove('over');
+    const f = e.dataTransfer.files[0]; if (!f) return;
+    if (/\.npz$/i.test(f.name)) loadNpz(f); else loadStl(f);
+  });
+  for (const id of ['oUp', 'oRot', 'oMode', 'oScale', 'oMargin', 'oPos']) $(id).addEventListener('change', replace);
+
+  function replace() {
+    if (!stl) return;
+    const g = geom();
+    placed = VamSlicer.place(stl.tris, {
+      up: $('oUp').value, rotDeg: +$('oRot').value, mode: $('oMode').value, scale: +$('oScale').value, fill: 1,
+      vialDiameterMm: g.D, marginMm: +$('oMargin').value, maxHeightMm: g.heightMm,
+    });
+    // voxel grid: odd width spanning the vial; rows at the projector row pitch
+    let nxy = Math.ceil(g.D / g.dx) + 2; if (nxy % 2 === 0) nxy++;
+    const nz = Math.max(1, Math.ceil(placed.heightMm / g.dz));
+    const t0 = performance.now();
+    vox = Object.assign(VamSlicer.voxelize(placed.tris, { dx: g.dx, dz: g.dz, nxy, nz, heightMm: placed.heightMm }), { nxy, nz, ms: performance.now() - t0, g });
+    $('objInfo').innerHTML = `${stlName}: <b>${placed.widthMm.toFixed(2)} × ${placed.depthMm.toFixed(2)} × ${placed.heightMm.toFixed(2)} mm</b> ` +
+      `(max radius ${placed.radiusMm.toFixed(2)} mm, scale ${+placed.scale.toFixed(4)}), voxels ${nxy}×${nxy}×${nz}` +
+      (placed.warnings.length ? ` <span class="err">${placed.warnings.join('; ')}</span>` : '');
+    $('btnSlice').disabled = running;
+    drawPreviews();
+  }
+  function objTopRow(g, nz) {
+    const pos = $('oPos').value, span = g.bot - g.top + 1;
+    let top = pos === 'top' ? g.top : pos === 'bottom' ? g.bot - nz + 1 : g.top + Math.floor((span - nz) / 2);
+    return Math.max(0, top);
+  }
+  function drawPreviews() {
+    if (!vox) return;
+    const g = geom(), { nxy, nz } = vox;
+    const v = VamSlicer.views(vox.vol, nxy, nz);
+    // top view with the vial circle
+    const ct = $('cTop'), S = 180; ct.width = S; ct.height = S;
+    const x = ct.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, S, S);
+    const im = x.createImageData(nxy, nxy);
+    for (let i = 0; i < nxy * nxy; i++) { const on = v.top[i]; im.data.set(on ? [90, 169, 230, 255] : [0, 0, 0, 255], i * 4); }
+    const tmp = document.createElement('canvas'); tmp.width = nxy; tmp.height = nxy; tmp.getContext('2d').putImageData(im, 0, 0);
+    x.imageSmoothingEnabled = false; x.drawImage(tmp, 0, 0, S, S);
+    x.strokeStyle = '#e6b85a'; x.beginPath(); x.arc(S / 2, S / 2, S / 2 * (g.D / (nxy * g.dx)), 0, 2 * Math.PI); x.stroke();
+    // side view placed in the printable area (columns x rows scaled to the physical aspect)
+    const cs = $('cSide'), span = g.bot - g.top + 1;
+    const physW = g.w * g.dx, physH = span * g.dz;
+    const sc = Math.min(260 / physW, 320 / physH);
+    cs.width = Math.round(physW * sc) + 2; cs.height = Math.round(physH * sc) + 2;
+    const y = cs.getContext('2d'); y.fillStyle = '#000'; y.fillRect(0, 0, cs.width, cs.height);
+    y.strokeStyle = '#e6b85a'; y.strokeRect(0.5, 0.5, cs.width - 1, cs.height - 1);
+    const top = objTopRow(g, nz);
+    const im2 = y.createImageData(nxy, nz);
+    for (let i = 0; i < nxy * nz; i++) im2.data.set(v.side[i] ? [90, 169, 230, 255] : [0, 0, 0, 0], i * 4);
+    const tmp2 = document.createElement('canvas'); tmp2.width = nxy; tmp2.height = nz; tmp2.getContext('2d').putImageData(im2, 0, 0);
+    const colsL = (g.w - nxy) / 2;                 // grid is centred on the axis
+    y.imageSmoothingEnabled = false;
+    y.drawImage(tmp2, 1 + colsL * g.dx * sc, 1 + (top - g.top) * g.dz * sc, nxy * g.dx * sc, nz * g.dz * sc);
+  }
+
+  $('btnSlice').addEventListener('click', async () => {
+    if (!vox || running) return;
+    const g = geom(), { nxy, nz } = vox;
+    const topRow = objTopRow(g, nz);
+    if (topRow + nz - 1 > g.bot || topRow < g.top) msg('warn', 'The object is taller than the printable rows; it will be cut.');
+    $('btnSlice').disabled = true; $('prog').hidden = false;
+    try {
+      const s = await VamSlicer.makeSinogram(vox.vol, nxy, nz, {
+        nAngles: +$('oAngles').value, filter: $('oFilter').value, halfShift: g.shift, topRow, gain: +$('oGain').value,
+        onProgress: (f, t) => { $('prog').value = f; $('objInfo').dataset.p = t; },
+      });
+      sino = s; sinoGeom = { cx: g.cx, top: topRow, key: g.key, dx: g.dx, dz: g.dz, shift: g.shift };
+      sinoInfo = { name: stlName, scale: placed.scale, sizeMm: [placed.widthMm, placed.depthMm, placed.heightMm], filter: $('oFilter').value, gain: +$('oGain').value };
+      msg('ok', `Sliced ${stlName}: ${s.nA} angles × ${s.nu} × ${s.nz} px in ${(s.ms / 1000).toFixed(1)} s.`);
+      afterSino();
+    } catch (e) { msg('err', 'Slicing failed: ' + e.message); }
+    $('btnSlice').disabled = false; $('prog').hidden = true;
+  });
+
+  async function loadNpz(f) {
+    try {
+      let s = await VamSlicer.importNpz(await readFile(f));
+      const g = geom();
+      if (s.meta.dx_mm) {
+        const dx0 = +s.meta.dx_mm, dz0 = +(s.meta.dz_mm || dx0);
+        if (Math.abs(dx0 - g.dx) / g.dx > 0.01 || Math.abs(dz0 - g.dz) / g.dz > 0.01) {
+          s = VamSlicer.resample(s, Math.round(s.nu * dx0 / g.dx) | 1, Math.round(s.nz * dz0 / g.dz));
+          msg('warn', 'Sinogram pixel size differs from the current geometry: resampled (nearest neighbour).');
+        }
+      } else {
+        // Foreign sinogram (e.g. old web UI via vamcal.save_npz): no physical scale. Map its width to 80 % of the vial.
+        const nu2 = Math.round(g.w * 0.8) | 1, nz2 = Math.round(s.nz * (nu2 / s.nu) * (g.dx / g.dz));
+        s = VamSlicer.resample(s, nu2, nz2);
+        msg('warn', `Sinogram has no pixel size: its width was mapped to 80 % of the vial (${nu2} columns, ${nz2} rows). Check the size before printing.`);
+      }
+      sino = s;
+      const topRow = objTopRow(g, s.nz);
+      sinoGeom = { cx: g.cx, top: topRow, key: g.key, dx: g.dx, dz: g.dz, shift: g.shift };
+      sinoInfo = { name: f.name, scale: null, sizeMm: [s.nu * g.dx, null, s.nz * g.dz], filter: s.meta.filter || 'imported', gain: null };
+      msg('ok', `Loaded sinogram ${f.name}: ${s.nA} angles × ${s.nu} × ${s.nz}.`);
+      afterSino();
+    } catch (e) { msg('err', 'npz: ' + e.message); }
+  }
+
+  function afterSino() {
+    $('sK').max = sino.nA - 1; $('sK').value = 0;
+    $('sRow').max = sino.nz - 1; $('sRow').value = Math.floor(sino.nz / 2);
+    $('btnExport').disabled = false;
+    // stats like vamcal.sino.summarize
+    const f = sino.frames; let nz = 0; const hist = new Uint32Array(256);
+    for (let i = 0; i < f.length; i++) { hist[f[i]]++; if (f[i]) nz++; }
+    const pct = (p) => { let c = 0, target = p * nz; for (let v = 1; v < 256; v++) { c += hist[v]; if (c >= target) return v; } return 255; };
+    let hi = 0; for (let v = 64; v < 256; v++) hi += hist[v];
+    $('sStats').innerHTML = `<dt>Size</dt><dd>${sino.nA} angles × ${sino.nu} columns × ${sino.nz} rows (${(sino.nu * geom().dx).toFixed(2)} × ${(sino.nz * geom().dz).toFixed(2)} mm)</dd>` +
+      `<dt>Non-zero</dt><dd>${(100 * nz / f.length).toFixed(1)} % of pixels; gray p50/p90/p99 = ${pct(.5)}/${pct(.9)}/${pct(.99)}</dd>` +
+      `<dt>≥ 64</dt><dd>${(100 * hi / Math.max(1, nz)).toFixed(1)} % of non-zero pixels</dd>`;
+    drawSino(); pushSinoToOutput(); renderPrintReady();
+  }
+  function pushSinoToOutput() {
+    if (!sino || !linked()) return;
+    const g = geom();
+    const x0 = Math.round(sinoGeom.cx - (sino.nu - 1) / 2);
+    const copy = sino.frames.slice().buffer;
+    sinoPushPending = true;
+    send({ type: 'sino', buf: copy, nA: sino.nA, nu: sino.nu, nz: sino.nz, x0, y0: sinoGeom.top, mirror: $('pMirror').value === '1' }, [copy]);
+  }
+  function checkSinoGeom() {
+    if (!sino || !sinoGeom) return;
+    const g = geom();
+    const changed = g.key !== sinoGeom.key || Math.abs(g.dx - sinoGeom.dx) / g.dx > 0.005 || g.shift !== sinoGeom.shift;
+    $('pInfo').innerHTML = changed ? '<span class="warn">Geometry changed since slicing: slice again.</span>' : '';
+    if (!changed && g.cx !== sinoGeom.cx) { sinoGeom.cx = g.cx; pushSinoToOutput(); }
+  }
+  $('pMirror').addEventListener('change', () => send({ type: 'mirror', mirror: $('pMirror').value === '1' }));
+  $('btnExport').addEventListener('click', async () => {
+    if (!sino) return;
+    const g = geom();
+    const meta = { source: 'vam-controller ' + VERSION, object: (sinoInfo && sinoInfo.name) || '', dx_mm: sinoGeom.dx, dz_mm: sinoGeom.dz,
+      geometry: g.key, axis_col: sinoGeom.cx, top_row: sinoGeom.top, filter: (sinoInfo && sinoInfo.filter) || '', gain: (sinoInfo && sinoInfo.gain) || '',
+      scale: (sinoInfo && sinoInfo.scale) || '', vial_d_mm: g.D, half_shift: sinoGeom.shift, created: new Date().toISOString() };
+    msg('', 'Building .npz…');
+    const blob = await VamSlicer.exportNpz(sino, meta);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = ((sinoInfo && sinoInfo.name) || 'sinogram').replace(/\.(stl|npz)$/i, '') + `_${sino.nA}a_${sino.nu}x${sino.nz}.npz`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    msg('ok', `Sinogram saved (${(blob.size / 1e6).toFixed(1)} MB).`);
+  });
+
+  // ---------------- sinogram viewer ----------------
+  function drawSino() {
+    if (!sino) return;
+    const k = +$('sK').value, row = +$('sRow').value, g = geom();
+    $('sKtxt').textContent = `angle ${(+sino.angles[k]).toFixed(1)}° (frame ${k}) · row ${row}`;
+    const { frames, nA, nu, nz } = sino;
+    // frame view, physical aspect
+    const cf = $('cFrame'); const sc = Math.min(300 / (nu * g.dx), 360 / (nz * g.dz));
+    cf.width = Math.max(1, Math.round(nu * g.dx * sc)); cf.height = Math.max(1, Math.round(nz * g.dz * sc));
+    const im = new ImageData(nu, nz);
+    for (let i = 0; i < nu * nz; i++) { const v = frames[k * nz * nu + i]; im.data[4 * i] = im.data[4 * i + 1] = im.data[4 * i + 2] = v; im.data[4 * i + 3] = 255; }
+    const t = document.createElement('canvas'); t.width = nu; t.height = nz; t.getContext('2d').putImageData(im, 0, 0);
+    const x = cf.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(t, 0, 0, cf.width, cf.height);
+    x.fillStyle = 'rgba(230,184,90,.6)'; x.fillRect(0, (row + 0.5) / nz * cf.height, cf.width, 1);
+    // sinogram slice: u vs angle
+    const cs = $('cSino'); cs.width = Math.min(400, nu * 2); cs.height = Math.min(360, nA);
+    const im2 = new ImageData(nu, nA);
+    for (let a = 0; a < nA; a++) for (let i = 0; i < nu; i++) { const v = frames[a * nz * nu + row * nu + i], p = 4 * (a * nu + i); im2.data[p] = im2.data[p + 1] = im2.data[p + 2] = v; im2.data[p + 3] = 255; }
+    const t2 = document.createElement('canvas'); t2.width = nu; t2.height = nA; t2.getContext('2d').putImageData(im2, 0, 0);
+    const y = cs.getContext('2d'); y.imageSmoothingEnabled = false; y.drawImage(t2, 0, 0, cs.width, cs.height);
+    y.fillStyle = 'rgba(230,184,90,.6)'; y.fillRect(0, (k + 0.5) / nA * cs.height, cs.width, 1);
+    if (stillShown) send({ type: 'still', k });
+  }
+  $('sK').addEventListener('input', drawSino); $('sRow').addEventListener('input', drawSino);
+  let stillShown = false, spin = null;
+  $('btnStill').addEventListener('click', () => {
+    if (running || !sino) return;
+    stillShown = !stillShown; $('btnStill').classList.toggle('on', stillShown);
+    $('btnStill').textContent = stillShown ? 'Stop showing frame' : 'Show this frame on the projector';
+    if (stillShown) { geomShown = false; renderGeomBtn(); pushSinoToOutput(); send({ type: 'still', k: +$('sK').value }); } else send({ type: 'black' });
+  });
+  $('btnSpin').addEventListener('click', () => {
+    if (spin) { clearInterval(spin); spin = null; $('btnSpin').textContent = 'Animate'; return; }
+    $('btnSpin').textContent = 'Stop animation';
+    spin = setInterval(() => { if (!sino) return; $('sK').value = (+$('sK').value + Math.max(1, Math.round(sino.nA / 120))) % sino.nA; drawSino(); }, 50);
+  });
+
+  // ---------------- print ----------------
+  function renderPrintReady() {
+    const T = +$('pT').value, v = +$('pSpeed').value;
+    if (sino) {
+      const fps = 60, degPerVsync = v / fps, degPerFrame = 360 / sino.nA;
+      $('pInfo').dataset.base = `${(T * v / 360).toFixed(2)} revolutions; ${degPerVsync.toFixed(2)}° per projector frame vs ${degPerFrame.toFixed(2)}° per sinogram angle` +
+        (degPerVsync > degPerFrame * 1.5 ? ' (stage faster than the sinogram resolution: angles get skipped)' : '');
+      if (!$('pInfo').innerHTML.includes('Geometry changed')) $('pInfo').textContent = $('pInfo').dataset.base;
+    }
+    $('btnPrint').disabled = running || !sino;
+    $('btnAbort').disabled = !running;
+    for (const id of ['fsPrint', 'fsGeom', 'fsObj']) $(id).disabled = running;
+  }
+  for (const id of ['pT', 'pSpeed']) $(id).addEventListener('input', renderPrintReady);
+
+  function readiness() {
+    const errs = [], warns = [];
+    if (!linked()) errs.push('projector window not connected');
+    else {
+      if (!ost.fs) errs.push('projector window not fullscreen');
+      if (ost.dpr !== 1) errs.push('browser zoom is not 100 % (⌘0)');
+      if (`${ost.W}x${ost.H}` !== sinoGeom.key) errs.push(`output is ${ost.W}×${ost.H} but the sinogram was made for ${sinoGeom.key}`);
+    }
+    if (!stage || !stage.connected) errs.push('stage not connected');
+    if (!$('pDry').checked && !(proj && proj.connected)) errs.push('projector USB not connected (needed for the UV LED)');
+    if (proj && proj.connected && sinoGeom.key === '912x1140' && proj.mode !== 'pattern') errs.push('projector is not in pattern mode');
+    if (proj && proj.connected && sinoGeom.key === '1280x800' && proj.mode !== 'video') errs.push('projector is not in video mode');
+    if ($('pInfo').innerHTML.includes('Geometry changed')) errs.push('geometry changed since slicing');
+    return { errs, warns };
+  }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  let abortFlag = false;
+  async function abortPrint() {
+    abortFlag = true;
+    send({ type: 'abort' });
+    try { if (proj && proj.connected) await proj.ledOff(); } catch (_) {}
+    try { if (stage && stage.connected && stage.running) await stage.stop(); } catch (_) {}
+  }
+  $('btnAbort').addEventListener('click', abortPrint);
+
+  $('btnPrint').addEventListener('click', async () => {
+    if (running || !sino) return;
+    const rd = readiness();
+    if (rd.errs.length) return msg('err', 'Cannot print: ' + rd.errs.join('; '));
+    const T = +$('pT').value, v = +$('pSpeed').value, dry = $('pDry').checked;
+    const settings = {
+      started: new Date().toISOString(), page: VERSION, object: sinoInfo, note: $('pNote').value,
+      T_s: T, speed_dps: v, dir: +$('pDir').value, mirror: $('pMirror').value === '1', offset_deg: +$('pOff').value, lead_ms: +$('pLead').value,
+      dry, led_setting: dry ? 0 : +$('ledCur').value, mode: proj && proj.mode, geometry: geom(), sinogram: { nA: sino.nA, nu: sino.nu, nz: sino.nz, x0: Math.round(sinoGeom.cx - (sino.nu - 1) / 2), y0: sinoGeom.top },
+      stage_fw: stage.info && stage.info.fw, deg_per_step: stage.degPerStep,
+    };
+    running = true; abortFlag = false; geomShown = false; renderGeomBtn(); stillShown = false; renderPrintReady();
+    let result = null, ledStr = '';
+    try {
+      if (stage.running) await stage.stop();
+      await stage.zero();
+      send({ type: 'stageReset' });
+      pushSinoToOutput();
+      send({ type: 'black' });
+      for (const n of [3, 2, 1]) { $('big').textContent = String(n); await sleep(1000); if (abortFlag) throw new Error('aborted during countdown'); }
+      if (!dry) { await proj.ledUv(+$('ledCur').value); ledStr = proj.ledDesc(); }
+      await stage.run(v);
+      await sleep(80);                         // first position reports
+      const t0 = absNow();
+      result = await new Promise((resolve) => {
+        printWait = {
+          onOn: () => {},
+          done: (m) => resolve(m),
+        };
+        send({ type: 'print', Tms: T * 1000, dir: +$('pDir').value, offset: +$('pOff').value, lead: +$('pLead').value, ang0: 0, mirror: $('pMirror').value === '1' });
+        const tick = setInterval(() => {
+          if (!running) return clearInterval(tick);
+          const el = (absNow() - t0) / 1000;
+          $('big').textContent = `${Math.max(0, T - el).toFixed(1)} s`;
+          const a = stage.angleNow();
+          $('runInfo').textContent = `elapsed ${el.toFixed(1)} s · angle ${a != null ? a.toFixed(1) : '—'}° · ${stage.speedDps.toFixed(1)} deg/s`;
+        }, 100);
+        setTimeout(() => resolve({ status: 'timeout (no reply from projector window)' }), T * 1000 + 8000);
+      });
+    } catch (e) {
+      result = { status: e.message };
+    } finally {
+      printWait = null;
+      try { if (proj && proj.connected) await proj.ledOff(); } catch (e) { msg('err', 'LED OFF FAILED: ' + e.message + ' — use LEDs off or uv.py off now'); }
+      try { if (stage.running) await stage.stop(); } catch (_) {}
+      running = false; renderPrintReady();
+    }
+    const ok = result.status === 'ok';
+    $('big').textContent = ok ? 'DONE' : 'STOPPED';
+    const revs = result.rec && result.rec.length >= 3 ? (result.rec[result.rec.length - 2] / 360) : NaN;
+    msg(ok ? 'ok' : 'warn', `Print ${result.status}: ${(result.ms / 1000 || 0).toFixed(2)} s, ${result.vsyncs || 0} frames, ${result.frameChanges || 0} angle steps, max frame gap ${(result.maxGapMs || 0).toFixed(1)} ms.`);
+    lastDetail = { settings, led: ledStr, result: Object.assign({}, result, { rec: undefined }),
+      records_columns: ['t_ms_since_start', 'stage_angle_deg', 'frame_index'], records: result.rec ? Array.from(result.rec) : [] };
+    $('btnLastJson').disabled = false;
+    addLog({
+      timestamp: settings.started, object: sinoInfo && sinoInfo.name, note: settings.note, status: result.status, dry: dry ? 1 : 0,
+      T_set_s: T, T_measured_s: result.ms ? (result.ms / 1000).toFixed(3) : '', speed_dps: v, revolutions: Number.isFinite(revs) ? revs.toFixed(3) : '',
+      led_setting: settings.led_setting, led_usb: ledStr, mode: settings.mode, geometry: settings.geometry.key, axis_col: settings.geometry.cx,
+      vial_cols: settings.geometry.w, col_um: (settings.geometry.dx * 1000).toFixed(2), angles: sino.nA, sino_px: `${sino.nu}x${sino.nz}`,
+      top_row: sinoGeom.top, filter: sinoInfo && sinoInfo.filter, gain: sinoInfo && sinoInfo.gain, dir: settings.dir, mirror: settings.mirror ? 1 : 0,
+      offset_deg: settings.offset_deg, lead_ms: settings.lead_ms, vsyncs: result.vsyncs || '', max_gap_ms: result.maxGapMs ? result.maxGapMs.toFixed(1) : '',
+      late_frames: result.lateFrames ?? '', page: VERSION,
+    });
+  });
+  $('btnLastJson').addEventListener('click', () => {
+    if (!lastDetail) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(lastDetail)], { type: 'application/json' }));
+    a.download = `vam_print_${lastDetail.settings.started.replace(/[:.]/g, '-')}.json`; a.click();
+  });
+
+  // ---------------- log ----------------
+  let log = store.get('log', []);
+  const LOGCOLS = ['timestamp', 'object', 'note', 'status', 'dry', 'T_set_s', 'T_measured_s', 'speed_dps', 'revolutions', 'led_setting', 'led_usb', 'mode',
+    'geometry', 'axis_col', 'vial_cols', 'col_um', 'angles', 'sino_px', 'top_row', 'filter', 'gain', 'dir', 'mirror', 'offset_deg', 'lead_ms', 'vsyncs', 'max_gap_ms', 'late_frames', 'page'];
+  function addLog(row) { log.push(row); store.set('log', log); renderLog(); }
+  function renderLog() {
+    const show = ['timestamp', 'object', 'status', 'dry', 'T_set_s', 'T_measured_s', 'speed_dps', 'revolutions', 'led_setting', 'mode', 'angles', 'sino_px', 'note'];
+    $('logT').tHead.innerHTML = '<tr>' + show.map(c => `<th>${c}</th>`).join('') + '</tr>';
+    $('logT').tBodies[0].innerHTML = log.slice(-100).reverse().map(r => '<tr>' + show.map(c => `<td>${String(r[c] ?? '').replace(/</g, '&lt;')}</td>`).join('') + '</tr>').join('');
+  }
+  $('btnLogCsv').addEventListener('click', () => {
+    const esc = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const csv = [LOGCOLS.join(',')].concat(log.map(r => LOGCOLS.map(c => esc(r[c])).join(','))).join('\r\n') + '\r\n';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = 'vam_prints.csv'; a.click();
+  });
+  $('btnLogClear').addEventListener('click', () => { if (!running && confirm(`Delete all ${log.length} print log rows from this browser?`)) { log = []; store.set('log', log); renderLog(); } });
+
+  loadGeom(); renderLog(); renderHw(); renderGeomBtn();
+}
+
+if (IS_OUTPUT) runOutput(); else runControl();
+</script>
+</body>
+</html>
