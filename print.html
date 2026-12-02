@@ -125,7 +125,8 @@
       <button id="btnGeomShow" class="primary">Project alignment pattern</button>
       <label>Style<select id="gStyle"><option value="outline">outline</option><option value="band">filled band</option><option value="both">band + outline</option></select></label>
       <label>Gray<input type="number" id="gGray" value="60" min="1" max="255"></label>
-      <span class="hint">Output: <b id="gKey">—</b> (values are stored separately for 912×1140 and 1280×800)</span>
+      <label>Target<select id="gTarget"><option value="912x1140">pattern mode · 912 × 1140</option><option value="1280x800">video mode · 1280 × 800</option></select></label>
+      <span class="hint">Projector window: <b id="gKey">—</b> · geometry values are stored separately per target</span>
     </div>
     <fieldset id="fsGeom">
       <label>Axis column (centre)<input type="number" id="gCx" step="1"></label>
@@ -155,6 +156,7 @@
       <label>Vertical position<select id="oPos"><option value="center">centre of printable height</option><option value="bottom">at the bottom</option><option value="top">at the top</option></select></label>
       <label>Angles<input type="number" id="oAngles" value="360" min="8" max="2880" step="1"></label>
       <label>Filter<select id="oFilter"><option value="ramp">ramp (filtered back-projection), negatives → 0</option><option value="none">none (plain projections)</option></select></label>
+      <label>Scale 255 to<select id="oNorm"><option value="99.9">99.9th percentile (clips 0.1 % of lit pixels)</option><option value="99.5">99.5th percentile (clips 0.5 %)</option><option value="100">brightest pixel (no clipping)</option></select></label>
       <label>Max gray (gain)<input type="number" id="oGain" value="1" min="0.05" max="1" step="0.05"></label>
     </fieldset>
     <div class="row">
@@ -229,7 +231,7 @@
 <script src="slicer.js"></script>
 <script>
 'use strict';
-const VERSION = 'print.html v0.1';
+const VERSION = 'print.html v0.2';
 const IS_OUTPUT = document.documentElement.dataset.view === 'output';
 const absNow = () => performance.timeOrigin + performance.now();
 
@@ -406,7 +408,7 @@ function runControl() {
   }
 
   // ---------------- persisted plain fields ----------------
-  const plain = ['ledCur', 'stTestSpeed', 'gStyle', 'gGray', 'oUp', 'oRot', 'oMode', 'oScale', 'oMargin', 'oPos', 'oAngles', 'oFilter', 'oGain',
+  const plain = ['ledCur', 'stTestSpeed', 'gStyle', 'gGray', 'oUp', 'oRot', 'oMode', 'oScale', 'oMargin', 'oPos', 'oAngles', 'oFilter', 'oNorm', 'oGain',
     'pSpeed', 'pT', 'pDir', 'pMirror', 'pOff', 'pLead', 'pNote'];
   const saved = store.get('fields', {});
   for (const id of plain) {
@@ -426,7 +428,7 @@ function runControl() {
     lastSeen = Date.now();
     if (m.type === 'state') {
       const keyChanged = !ost || ost.W !== m.W || ost.H !== m.H; ost = m;
-      if (keyChanged) { loadGeom(); pushSinoToOutput(); } else if (sino && !m.hasSino && !sinoPushPending) pushSinoToOutput();
+      if (keyChanged) pushSinoToOutput(); else if (sino && !m.hasSino && !sinoPushPending) pushSinoToOutput();
       renderHw();
     }
     else if (m.type === 'fsResult' && !m.ok) msg('warn', 'Chrome refused fullscreen without a click in that window: click once inside the projector window.');
@@ -523,6 +525,9 @@ function runControl() {
         (ost.dpr !== 1 ? ' — browser zoom: press ⌘0' : '') + (okDims ? '' : ' — not 912×1140 or 1280×800: not fullscreen or wrong resolution?');
       $('oFs').innerHTML = ost.fs ? '<span class="ok">yes</span>' : '<span class="err">no (click inside the projector window)</span>';
     } else { $('oSize').textContent = '—'; $('oFs').textContent = '—'; }
+    const ok = outKey(), tgt = geomKey();
+    $('gKey').innerHTML = !ok ? 'not open' : ok === tgt ? `<span class="ok">${ok} = target</span>` :
+      `<span class="warn">${ok} ≠ target ${tgt} (fullscreen it, or change the display resolution)</span>`;
     $('pUsb').innerHTML = proj && proj.connected ? '<span class="ok">connected</span>' : '<span class="warn">not connected</span>';
     $('pMode').innerHTML = proj && proj.mode ? (proj.mode === 'pattern' ? '<span class="ok">pattern (linear, 1:1)</span>' : 'video') : '—';
     $('pIn').textContent = inputSig ? `${inputSig.width} × ${inputSig.height} @ ${inputSig.vfreqHz} Hz (${inputSig.status})` : '—';
@@ -549,15 +554,19 @@ function runControl() {
     '912x1140': { gCx: 456, gW: 300, gTop: 100, gBot: 1040, gD: 9.5, gShift: '0.5' },
     '1280x800': { gCx: 640, gW: 400, gTop: 40, gBot: 760, gD: 9.5, gShift: '0' },
   };
-  const geomKey = () => ost ? `${ost.W}x${ost.H}` : (store.get('lastKey', '912x1140'));
+  // Slicing and geometry always use the chosen target, never the window's current size
+  // (a not-yet-fullscreen window would otherwise give a wrong pixel pitch).
+  $('gTarget').value = store.get('target', '912x1140');
+  $('gTarget').addEventListener('change', () => { store.set('target', $('gTarget').value); loadGeom(); renderHw(); });
+  const geomKey = () => $('gTarget').value;
+  const outKey = () => (linked() && ost) ? `${ost.W}x${ost.H}` : null;
   let geomShown = false;
   function loadGeom() {
     const key = geomKey();
     const all = store.get('geom', {});
     const g = Object.assign({}, DEFAULTS[key] || DEFAULTS['912x1140'], all[key] || {});
     for (const k of GKEYS) $(k).value = g[k];
-    $('gKey').textContent = key + (DEFAULTS[key] ? '' : ' (unusual size)');
-    store.set('lastKey', key);
+
     geomChanged(false);
   }
   function saveGeom() {
@@ -636,7 +645,7 @@ function runControl() {
     });
     // voxel grid: odd width spanning the vial; rows at the projector row pitch
     let nxy = Math.ceil(g.D / g.dx) + 2; if (nxy % 2 === 0) nxy++;
-    const nz = Math.max(1, Math.ceil(placed.heightMm / g.dz));
+    const nz = Math.max(1, Math.round(placed.heightMm / g.dz));   // every row centre lies inside [0, H]
     const t0 = performance.now();
     vox = Object.assign(VamSlicer.voxelize(placed.tris, { dx: g.dx, dz: g.dz, nxy, nz, heightMm: placed.heightMm }), { nxy, nz, ms: performance.now() - t0, g });
     $('objInfo').innerHTML = `${stlName}: <b>${placed.widthMm.toFixed(2)} × ${placed.depthMm.toFixed(2)} × ${placed.heightMm.toFixed(2)} mm</b> ` +
@@ -686,12 +695,14 @@ function runControl() {
     $('btnSlice').disabled = true; $('prog').hidden = false;
     try {
       const s = await VamSlicer.makeSinogram(vox.vol, nxy, nz, {
-        nAngles: +$('oAngles').value, filter: $('oFilter').value, halfShift: g.shift, topRow, gain: +$('oGain').value,
+        nAngles: +$('oAngles').value, filter: $('oFilter').value, halfShift: g.shift, topRow, gain: +$('oGain').value, percentile: +$('oNorm').value,
         onProgress: (f, t) => { $('prog').value = f; $('objInfo').dataset.p = t; },
       });
       sino = s; sinoGeom = { cx: g.cx, top: topRow, key: g.key, dx: g.dx, dz: g.dz, shift: g.shift };
-      sinoInfo = { name: stlName, scale: placed.scale, sizeMm: [placed.widthMm, placed.depthMm, placed.heightMm], filter: $('oFilter').value, gain: +$('oGain').value };
-      msg('ok', `Sliced ${stlName}: ${s.nA} angles × ${s.nu} × ${s.nz} px in ${(s.ms / 1000).toFixed(1)} s.`);
+      sinoInfo = { name: stlName, scale: placed.scale, sizeMm: [placed.widthMm, placed.depthMm, placed.heightMm], filter: $('oFilter').value, gain: +$('oGain').value,
+        norm: s.percentile, clipped: s.clippedFrac };
+      msg('ok', `Sliced ${stlName}: ${s.nA} angles × ${s.nu} × ${s.nz} px in ${(s.ms / 1000).toFixed(1)} s; 255 = ${s.percentile === 100 ? 'brightest pixel' : s.percentile + 'th percentile'}` +
+        (s.clippedFrac ? ` (${(100 * s.clippedFrac).toFixed(2)} % of lit pixels clipped)` : '') + '.');
       afterSino();
     } catch (e) { msg('err', 'Slicing failed: ' + e.message); }
     $('btnSlice').disabled = false; $('prog').hidden = true;
@@ -727,13 +738,15 @@ function runControl() {
     $('sRow').max = sino.nz - 1; $('sRow').value = Math.floor(sino.nz / 2);
     $('btnExport').disabled = false;
     // stats like vamcal.sino.summarize
-    const f = sino.frames; let nz = 0; const hist = new Uint32Array(256);
-    for (let i = 0; i < f.length; i++) { hist[f[i]]++; if (f[i]) nz++; }
+    const f = sino.frames; let nz = 0, sumLit = 0; const hist = new Uint32Array(256);
+    for (let i = 0; i < f.length; i++) { hist[f[i]]++; if (f[i]) { nz++; sumLit += f[i]; } }
+    const meanLit = nz ? sumLit / nz : 0;
     const pct = (p) => { let c = 0, target = p * nz; for (let v = 1; v < 256; v++) { c += hist[v]; if (c >= target) return v; } return 255; };
     let hi = 0; for (let v = 64; v < 256; v++) hi += hist[v];
     $('sStats').innerHTML = `<dt>Size</dt><dd>${sino.nA} angles × ${sino.nu} columns × ${sino.nz} rows (${(sino.nu * geom().dx).toFixed(2)} × ${(sino.nz * geom().dz).toFixed(2)} mm)</dd>` +
       `<dt>Non-zero</dt><dd>${(100 * nz / f.length).toFixed(1)} % of pixels; gray p50/p90/p99 = ${pct(.5)}/${pct(.9)}/${pct(.99)}</dd>` +
-      `<dt>≥ 64</dt><dd>${(100 * hi / Math.max(1, nz)).toFixed(1)} % of non-zero pixels</dd>`;
+      `<dt>≥ 64</dt><dd>${(100 * hi / Math.max(1, nz)).toFixed(1)} % of non-zero pixels</dd>` +
+      `<dt>Mean lit pixel</dt><dd>${(100 * meanLit / 255).toFixed(1)} % of full power</dd>`;
     drawSino(); pushSinoToOutput(); renderPrintReady();
   }
   function pushSinoToOutput() {
@@ -744,12 +757,22 @@ function runControl() {
     sinoPushPending = true;
     send({ type: 'sino', buf: copy, nA: sino.nA, nu: sino.nu, nz: sino.nz, x0, y0: sinoGeom.top, mirror: $('pMirror').value === '1' }, [copy]);
   }
+  // Pixel pitch, row pitch, target and half-shift must match the geometry the sinogram was made for.
+  // (The axis column may move: frames are just re-positioned.)
+  function sinoMismatch() {
+    if (!sino || !sinoGeom) return null;
+    const g = geom(), why = [];
+    if (g.key !== sinoGeom.key) why.push(`target ${sinoGeom.key} → ${g.key}`);
+    if (Math.abs(g.dx - sinoGeom.dx) / g.dx > 0.005) why.push(`column ${(sinoGeom.dx * 1e3).toFixed(1)} → ${(g.dx * 1e3).toFixed(1)} µm`);
+    if (Math.abs(g.dz - sinoGeom.dz) / g.dz > 0.005) why.push(`row ${(sinoGeom.dz * 1e3).toFixed(1)} → ${(g.dz * 1e3).toFixed(1)} µm`);
+    if (g.shift !== sinoGeom.shift) why.push('odd-row shift');
+    return why.length ? why.join(', ') : null;
+  }
   function checkSinoGeom() {
     if (!sino || !sinoGeom) return;
-    const g = geom();
-    const changed = g.key !== sinoGeom.key || Math.abs(g.dx - sinoGeom.dx) / g.dx > 0.005 || g.shift !== sinoGeom.shift;
-    $('pInfo').innerHTML = changed ? '<span class="warn">Geometry changed since slicing: slice again.</span>' : '';
-    if (!changed && g.cx !== sinoGeom.cx) { sinoGeom.cx = g.cx; pushSinoToOutput(); }
+    const mm = sinoMismatch();
+    if (!mm && geom().cx !== sinoGeom.cx) { sinoGeom.cx = geom().cx; pushSinoToOutput(); }
+    renderPrintReady();
   }
   $('pMirror').addEventListener('change', () => send({ type: 'mirror', mirror: $('pMirror').value === '1' }));
   $('btnExport').addEventListener('click', async () => {
@@ -757,6 +780,7 @@ function runControl() {
     const g = geom();
     const meta = { source: 'vam-controller ' + VERSION, object: (sinoInfo && sinoInfo.name) || '', dx_mm: sinoGeom.dx, dz_mm: sinoGeom.dz,
       geometry: g.key, axis_col: sinoGeom.cx, top_row: sinoGeom.top, filter: (sinoInfo && sinoInfo.filter) || '', gain: (sinoInfo && sinoInfo.gain) || '',
+      normalize_percentile: (sinoInfo && sinoInfo.norm) || '', clipped_fraction: (sinoInfo && sinoInfo.clipped) || 0,
       scale: (sinoInfo && sinoInfo.scale) || '', vial_d_mm: g.D, half_shift: sinoGeom.shift, created: new Date().toISOString() };
     msg('', 'Building .npz…');
     const blob = await VamSlicer.exportNpz(sino, meta);
@@ -810,7 +834,8 @@ function runControl() {
       const fps = 60, degPerVsync = v / fps, degPerFrame = 360 / sino.nA;
       $('pInfo').dataset.base = `${(T * v / 360).toFixed(2)} revolutions; ${degPerVsync.toFixed(2)}° per projector frame vs ${degPerFrame.toFixed(2)}° per sinogram angle` +
         (degPerVsync > degPerFrame * 1.5 ? ' (stage faster than the sinogram resolution: angles get skipped)' : '');
-      if (!$('pInfo').innerHTML.includes('Geometry changed')) $('pInfo').textContent = $('pInfo').dataset.base;
+      const mm = sinoMismatch();
+      $('pInfo').innerHTML = mm ? `<span class="err">Geometry changed since slicing (${mm}): slice again before printing.</span>` : $('pInfo').dataset.base;
     }
     $('btnPrint').disabled = running || !sino;
     $('btnAbort').disabled = !running;
@@ -824,13 +849,14 @@ function runControl() {
     else {
       if (!ost.fs) errs.push('projector window not fullscreen');
       if (ost.dpr !== 1) errs.push('browser zoom is not 100 % (⌘0)');
-      if (`${ost.W}x${ost.H}` !== sinoGeom.key) errs.push(`output is ${ost.W}×${ost.H} but the sinogram was made for ${sinoGeom.key}`);
+      if (outKey() !== sinoGeom.key) errs.push(`projector window is ${ost.W}×${ost.H} but the sinogram was made for ${sinoGeom.key}`);
     }
     if (!stage || !stage.connected) errs.push('stage not connected');
     if (!$('pDry').checked && !(proj && proj.connected)) errs.push('projector USB not connected (needed for the UV LED)');
     if (proj && proj.connected && sinoGeom.key === '912x1140' && proj.mode !== 'pattern') errs.push('projector is not in pattern mode');
     if (proj && proj.connected && sinoGeom.key === '1280x800' && proj.mode !== 'video') errs.push('projector is not in video mode');
-    if ($('pInfo').innerHTML.includes('Geometry changed')) errs.push('geometry changed since slicing');
+    const mm = sinoMismatch();
+    if (mm) errs.push(`the sinogram does not match the current geometry (${mm}): slice again`);
     return { errs, warns };
   }
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -902,7 +928,7 @@ function runControl() {
       T_set_s: T, T_measured_s: result.ms ? (result.ms / 1000).toFixed(3) : '', speed_dps: v, revolutions: Number.isFinite(revs) ? revs.toFixed(3) : '',
       led_setting: settings.led_setting, led_usb: ledStr, mode: settings.mode, geometry: settings.geometry.key, axis_col: settings.geometry.cx,
       vial_cols: settings.geometry.w, col_um: (settings.geometry.dx * 1000).toFixed(2), angles: sino.nA, sino_px: `${sino.nu}x${sino.nz}`,
-      top_row: sinoGeom.top, filter: sinoInfo && sinoInfo.filter, gain: sinoInfo && sinoInfo.gain, dir: settings.dir, mirror: settings.mirror ? 1 : 0,
+      top_row: sinoGeom.top, filter: sinoInfo && sinoInfo.filter, gain: sinoInfo && sinoInfo.gain, norm_pct: sinoInfo && sinoInfo.norm, dir: settings.dir, mirror: settings.mirror ? 1 : 0,
       offset_deg: settings.offset_deg, lead_ms: settings.lead_ms, vsyncs: result.vsyncs || '', max_gap_ms: result.maxGapMs ? result.maxGapMs.toFixed(1) : '',
       late_frames: result.lateFrames ?? '', page: VERSION,
     });
@@ -917,7 +943,7 @@ function runControl() {
   // ---------------- log ----------------
   let log = store.get('log', []);
   const LOGCOLS = ['timestamp', 'object', 'note', 'status', 'dry', 'T_set_s', 'T_measured_s', 'speed_dps', 'revolutions', 'led_setting', 'led_usb', 'mode',
-    'geometry', 'axis_col', 'vial_cols', 'col_um', 'angles', 'sino_px', 'top_row', 'filter', 'gain', 'dir', 'mirror', 'offset_deg', 'lead_ms', 'vsyncs', 'max_gap_ms', 'late_frames', 'page'];
+    'geometry', 'axis_col', 'vial_cols', 'col_um', 'angles', 'sino_px', 'top_row', 'filter', 'gain', 'norm_pct', 'dir', 'mirror', 'offset_deg', 'lead_ms', 'vsyncs', 'max_gap_ms', 'late_frames', 'page'];
   function addLog(row) { log.push(row); store.set('log', log); renderLog(); }
   function renderLog() {
     const show = ['timestamp', 'object', 'status', 'dry', 'T_set_s', 'T_measured_s', 'speed_dps', 'revolutions', 'led_setting', 'mode', 'angles', 'sino_px', 'note'];

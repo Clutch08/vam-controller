@@ -215,7 +215,8 @@
   }
 
   // opts: { nAngles, filter: 'ramp'|'none', halfShift (columns, applied on odd projector rows),
-  //        topRow (projector row of the object's first row: sets the odd/even parity), gain (0..1], onProgress }
+  //        topRow (projector row of the object's first row: sets the odd/even parity), gain (0..1],
+  //        percentile (scale this percentile of the positive values to 255 x gain, clipping above; 100 = maximum), onProgress }
   // returns { frames: Uint8Array(nA*nz*nu), nA, nu, nz, angles, pmax, ms }
   S.makeSinogram = async function (vol, nxy, nz, opts) {
     const t0 = performance.now();
@@ -269,29 +270,43 @@
     };
     const yieldUI = () => new Promise(r => setTimeout(r, 0));
 
-    // pass 1: global maximum (after clipping negatives)
+    // pass 1: global maximum and a sample of the positive values (for percentile scaling)
     let pmax = 0;
+    const pct = opts.percentile && opts.percentile < 100 ? opts.percentile : 100;
+    const sample = [];
+    let nPos = 0;
     for (let k = 0; k < nA; k++) {
       render(k);
-      for (let i = 0; i < nu * nz; i++) { const v = buf[4 * i]; if (v > pmax) pmax = v; }
+      for (let i = 0; i < nu * nz; i++) {
+        const v = buf[4 * i];
+        if (v > 0) { if (v > pmax) pmax = v; if ((nPos++ % 7) === 0) sample.push(v); }
+      }
       if (k % 8 === 0) { opts.onProgress && opts.onProgress(0.5 * k / nA, `projecting ${k}/${nA} (pass 1: scale)`); await yieldUI(); }
     }
     if (!(pmax > 0)) throw new Error('empty sinogram: the object did not land inside the voxel grid');
+    let pref = pmax;
+    if (pct < 100 && sample.length > 100) {
+      const sv = Float32Array.from(sample).sort();
+      pref = sv[Math.min(sv.length - 1, Math.floor(pct / 100 * sv.length))];
+    }
     // pass 2: quantize. Frame layout [k][row][u]; GL row y = projector row (we wrote row = gl_FragCoord.y).
     const frames = new Uint8Array(nA * nz * nu);
-    const g = (opts.gain || 1) * 255 / pmax;
+    const g = (opts.gain || 1) * 255 / pref;
+    let clipped = 0;
     for (let k = 0; k < nA; k++) {
       render(k);
       const off = k * nz * nu;
       for (let i = 0; i < nu * nz; i++) {
         const v = buf[4 * i];
-        frames[off + i] = v <= 0 ? 0 : Math.min(255, Math.round(v * g));
+        if (v <= 0) { frames[off + i] = 0; continue; }
+        const q = Math.round(v * g);
+        if (q > 255) { frames[off + i] = 255; clipped++; } else frames[off + i] = q;
       }
       if (k % 8 === 0) { opts.onProgress && opts.onProgress(0.5 + 0.5 * k / nA, `projecting ${k}/${nA} (pass 2: frames)`); await yieldUI(); }
     }
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     opts.onProgress && opts.onProgress(1, 'done');
-    return { frames, nA, nu, nz, angles, pmax, ms: performance.now() - t0 };
+    return { frames, nA, nu, nz, angles, pmax, pref, percentile: pct, clippedFrac: nPos ? clipped / nPos : 0, ms: performance.now() - t0 };
   };
 
   // ---------------------------------------------------------------- npz export / import
