@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>VAM calibration</title>
+<title>VAM · Calibration</title>
 <script>
   // Projector view: go black before anything else is parsed, so the projector never flashes white.
   if (new URLSearchParams(location.search).get('view') === 'output') {
@@ -32,6 +32,9 @@
   header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
   header h1 { font-size:17px; margin:0; font-weight:600; }
   header .ver { color:var(--mut); font-weight:400; font-size:12px; }
+  nav.pages { display:flex; gap:4px; }
+  nav.pages a { padding:6px 14px; border-radius:6px; text-decoration:none; color:var(--fg); background:#25292f; border:1px solid #3a414c; font-weight:600; font-size:13px; }
+  nav.pages a.cur { background:#1f4f78; border-color:#2f6fa5; }
   #lamp { margin-left:auto; padding:6px 14px; border-radius:6px; font-weight:700; letter-spacing:.03em; }
   #lamp.off { background:#25292f; color:var(--mut); }
   #lamp.on  { background:#7a1f1a; color:#fff; box-shadow:0 0 0 2px var(--err); }
@@ -85,7 +88,9 @@
 <body>
 <div id="ctl">
 <header>
-  <h1>VAM calibration <span class="ver">v0.5 · gray sweep · cure-depth exposure · UV LED · stage · live pattern edits</span></h1>
+  <h1>VAM <span class="ver">calibration v0.5</span></h1>
+  <nav class="pages"><a href="print.html">Print</a><a href="calibration.html" class="cur">Calibration</a></nav>
+  <span class="ver">gray sweep · cure-depth exposure · live patterns</span>
   <div id="lamp" class="off">PROJECTOR: NOT CONNECTED</div>
 </header>
 <main>

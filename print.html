@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>VAM print</title>
+<title>VAM · Print</title>
 <script>
   if (new URLSearchParams(location.search).get('view') === 'output') {
     document.documentElement.dataset.view = 'output';
@@ -20,6 +20,9 @@
   header h1 { font-size:17px; margin:0; font-weight:600; }
   header .ver { color:var(--mut); font-weight:400; font-size:12px; }
   header a { color:var(--acc); font-size:13px; }
+  nav.pages { display:flex; gap:4px; }
+  nav.pages a { padding:6px 14px; border-radius:6px; text-decoration:none; color:var(--fg); background:#25292f; border:1px solid #3a414c; font-weight:600; font-size:13px; }
+  nav.pages a.cur { background:#1f4f78; border-color:#2f6fa5; }
   #lamp { margin-left:auto; padding:6px 14px; border-radius:6px; font-weight:700; letter-spacing:.03em; }
   #lamp.off { background:#25292f; color:var(--mut); } #lamp.on { background:#7a1f1a; color:#fff; box-shadow:0 0 0 2px var(--err); }
   main { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:12px; padding:12px 16px 40px; }
@@ -62,8 +65,8 @@
 <body>
 <div id="ctl">
 <header>
-  <h1>VAM print <span class="ver" id="ver"></span></h1>
-  <a href="calibration.html">calibration page</a>
+  <h1>VAM <span class="ver" id="ver"></span></h1>
+  <nav class="pages"><a href="print.html" class="cur">Print</a><a href="calibration.html">Calibration</a></nav>
   <div id="lamp" class="off">—</div>
 </header>
 <main>
@@ -141,6 +144,25 @@
       inner walls, the centre line is the rotation axis, the horizontal lines limit the printable height. With the cursor outside the inputs:
       <span class="kbd">←/→</span> axis, <span class="kbd">⇧←/→</span> width, <span class="kbd">↑/↓</span> top row, <span class="kbd">⇧↑/↓</span> bottom row;
       add <span class="kbd">⌥</span> for steps of 10. One column = vial Ø ÷ width; in pattern mode one row = half a column (diamond mirrors).</p>
+  </section>
+
+  <section class="card wide">
+    <h2>4b · Test pattern (live: edit while it is projected)</h2>
+    <fieldset id="fsTp">
+      <label>Shape<select id="tpShape"><option value="full">full field</option><option value="band">vial band (from section 4)</option><option value="rect">rectangle</option></select></label>
+      <label>Gray (0–255)<input type="number" id="tpGray" value="128" min="0" max="255" step="1"></label>
+      <label>Width<input type="number" id="tpW" value="200" min="1" step="1"></label>
+      <label>Height<input type="number" id="tpH" value="200" min="1" step="1"></label>
+      <label>x (left)<input type="number" id="tpX" value="0" step="1"></label>
+      <label>y (top)<input type="number" id="tpY" value="0" step="1"></label>
+    </fieldset>
+    <div class="row">
+      <button id="btnTp" class="primary">Show test pattern</button>
+      <span id="tpInfo" class="hint"></span>
+    </div>
+    <p class="hint">Exact gray, no scaling, same drawing path as printing. Changes apply immediately while it is shown.
+      Timed exposures, gray sweeps and their run log are on the <a href="calibration.html" style="color:var(--acc)">Calibration</a> page
+      (open one page at a time: each page holds the USB connections).</p>
   </section>
 
   <!-- 3. object -->
@@ -231,7 +253,7 @@
 <script src="slicer.js"></script>
 <script>
 'use strict';
-const VERSION = 'print.html v0.2';
+const VERSION = 'print.html v0.3';
 const IS_OUTPUT = document.documentElement.dataset.view === 'output';
 const absNow = () => performance.timeOrigin + performance.now();
 
@@ -294,6 +316,11 @@ function runOutput() {
     if (scene.kind === 'black') clear();
     else if (scene.kind === 'geom') drawGeom(scene.g);
     else if (scene.kind === 'still' && sino) { clear(); drawFrame(scene.k); }
+    else if (scene.kind === 'pattern') {
+      clear();
+      const v = scene.gray | 0;
+      if (v > 0) { ctx.fillStyle = `rgb(${v},${v},${v})`; const r = scene.rect; if (r) ctx.fillRect(r.x, r.y, r.w, r.h); else ctx.fillRect(0, 0, W, H); }
+    }
   }
 
   // Stage angle at absolute time T (ms): latency-free mapping from the ESP32 clock.
@@ -364,6 +391,7 @@ function runOutput() {
     switch (m.type) {
       case 'black': if (job) finish('stopped'); scene = { kind: 'black' }; paint(); break;
       case 'geom': if (!job) { scene = { kind: 'geom', g: m.g }; paint(); } break;
+      case 'pattern': if (!job) { scene = { kind: 'pattern', gray: m.gray, rect: m.rect }; paint(); } break;
       case 'sino': sino = { frames: new Uint8Array(m.buf), nA: m.nA, nu: m.nu, nz: m.nz, x0: m.x0, y0: m.y0, mirror: !!m.mirror }; img = null; post({ type: 'sinoOk', bytes: m.buf.byteLength }); break;
       case 'mirror': if (sino) sino.mirror = !!m.mirror; if (!job) paint(); break;
       case 'still': if (!job && sino) { scene = { kind: 'still', k: m.k }; paint(); } break;
@@ -395,8 +423,8 @@ function runOutput() {
    ===================================================================== */
 function runControl() {
   const $ = id => document.getElementById(id);
-  let running = false, lastDetail = null;
-  $('ver').textContent = VERSION.replace('print.html ', '');
+  let running = false, lastDetail = null, tpShown = false;
+  $('ver').textContent = 'print ' + VERSION.replace('print.html ', '');
   const store = {
     get(k, d) { try { const v = localStorage.getItem('vamprint.' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
     set(k, v) { try { localStorage.setItem('vamprint.' + k, JSON.stringify(v)); } catch (_) {} },
@@ -456,7 +484,11 @@ function runControl() {
     if (!out || out.closed) return msg('err', 'Open the projector window first.');
     try { out.postMessage({ __vam: 1, type: 'fullscreen' }, { targetOrigin: '*', delegate: 'fullscreen' }); } catch (_) { send({ type: 'fullscreen' }); }
   });
-  $('btnBlack').addEventListener('click', () => { geomShown = false; renderGeomBtn(); send({ type: 'black' }); });
+  $('btnBlack').addEventListener('click', () => {
+    geomShown = false; renderGeomBtn();
+    if (tpShown) { tpShown = false; $('btnTp').textContent = 'Show test pattern'; $('btnTp').classList.remove('on'); }
+    send({ type: 'black' });
+  });
 
   // ---------------- projector USB ----------------
   const proj = window.VamProjector ? new VamProjector() : null;
@@ -587,6 +619,7 @@ function runControl() {
       `<dt>1 row</dt><dd>${(g.dz * 1000).toFixed(1)} µm${g.diamond ? ' (diamond: half a column)' : ''}</dd>` +
       `<dt>Printable height</dt><dd>${g.heightMm.toFixed(2)} mm (${g.bot - g.top + 1} rows)</dd>`;
     if (user) saveGeom();
+    if (tpShown && $('tpShape').value === 'band') tpUpdate();
     if (geomShown) send({ type: 'geom', g: { cx: g.cx, w: g.w, top: g.top, bot: g.bot, gray: +$('gGray').value, style: $('gStyle').value } });
     if (placed) drawPreviews();
     checkSinoGeom();
@@ -597,6 +630,7 @@ function runControl() {
   $('btnGeomShow').addEventListener('click', () => {
     if (running) return;
     geomShown = !geomShown; renderGeomBtn();
+    if (geomShown && tpShown) { tpShown = false; $('btnTp').textContent = 'Show test pattern'; $('btnTp').classList.remove('on'); }
     if (geomShown) geomChanged(false); else send({ type: 'black' });
   });
   addEventListener('keydown', (e) => {
@@ -610,6 +644,39 @@ function runControl() {
     else if (e.key === 'ArrowUp') bump(e.shiftKey ? 'gBot' : 'gTop', -step);
     else if (e.key === 'ArrowDown') bump(e.shiftKey ? 'gBot' : 'gTop', step);
   });
+
+  // ---------------- test pattern ----------------
+  for (const id of ['tpShape', 'tpGray', 'tpW', 'tpH', 'tpX', 'tpY']) {
+    if (saved[id] != null) $(id).value = saved[id];
+    $(id).addEventListener('input', () => { saved[id] = $(id).value; store.set('fields', saved); tpUpdate(); });
+    $(id).addEventListener('change', () => { saved[id] = $(id).value; store.set('fields', saved); tpUpdate(); });
+  }
+  function tpSpec() {
+    const shape = $('tpShape').value, gray = Math.max(0, Math.min(255, Math.round(+$('tpGray').value || 0)));
+    let rect = null;
+    if (shape === 'rect') rect = { x: Math.round(+$('tpX').value), y: Math.round(+$('tpY').value), w: Math.round(+$('tpW').value), h: Math.round(+$('tpH').value) };
+    if (shape === 'band') { const g = geom(); const L = Math.round(g.cx - g.w / 2); rect = { x: L, y: g.top, w: Math.round(g.w), h: g.bot - g.top + 1 }; }
+    return { gray, rect, desc: rect ? `${shape} w${rect.w} h${rect.h} x${rect.x} y${rect.y}` : 'full field' };
+  }
+  function tpUpdate() {
+    for (const id of ['tpW', 'tpH', 'tpX', 'tpY']) $(id).closest('label').style.display = $('tpShape').value === 'rect' ? '' : 'none';
+    const t = tpSpec();
+    $('tpInfo').textContent = `gray ${t.gray} · ${t.desc}`;
+    if (tpShown) send({ type: 'pattern', gray: t.gray, rect: t.rect });
+  }
+  $('btnTp').addEventListener('click', () => {
+    if (running) return;
+    tpShown = !tpShown;
+    $('btnTp').textContent = tpShown ? 'Black (stop test pattern)' : 'Show test pattern';
+    $('btnTp').classList.toggle('on', tpShown);
+    if (tpShown) {
+      geomShown = false; renderGeomBtn();
+      if (!linked()) msg('warn', 'Open the projector window first.');
+      else if (!ost.fs) msg('warn', 'Projector window is not fullscreen.');
+      tpUpdate();
+    } else send({ type: 'black' });
+  });
+  tpUpdate();
 
   // ---------------- object / slicer ----------------
   let stl = null, stlName = '', placed = null, vox = null, sino = null, sinoGeom = null, sinoInfo = null;
@@ -839,7 +906,8 @@ function runControl() {
     }
     $('btnPrint').disabled = running || !sino;
     $('btnAbort').disabled = !running;
-    for (const id of ['fsPrint', 'fsGeom', 'fsObj']) $(id).disabled = running;
+    for (const id of ['fsPrint', 'fsGeom', 'fsObj', 'fsTp']) $(id).disabled = running;
+    $('btnTp').disabled = running;
   }
   for (const id of ['pT', 'pSpeed']) $(id).addEventListener('input', renderPrintReady);
 
@@ -880,7 +948,9 @@ function runControl() {
       dry, led_setting: dry ? 0 : +$('ledCur').value, mode: proj && proj.mode, geometry: geom(), sinogram: { nA: sino.nA, nu: sino.nu, nz: sino.nz, x0: Math.round(sinoGeom.cx - (sino.nu - 1) / 2), y0: sinoGeom.top },
       stage_fw: stage.info && stage.info.fw, deg_per_step: stage.degPerStep,
     };
-    running = true; abortFlag = false; geomShown = false; renderGeomBtn(); stillShown = false; renderPrintReady();
+    running = true; abortFlag = false; geomShown = false; renderGeomBtn(); stillShown = false;
+    if (tpShown) { tpShown = false; $('btnTp').textContent = 'Show test pattern'; $('btnTp').classList.remove('on'); }
+    renderPrintReady();
     let result = null, ledStr = '';
     try {
       if (stage.running) await stage.stop();
