@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VAM · HoloVAM</title>
+<script>
+  if (new URLSearchParams(location.search).get('view') === 'output') {
+    document.documentElement.dataset.view = 'output';
+    document.documentElement.style.background = '#000';
+  }
+</script>
+<style>
+  /* ---------- DMD (output) view: only a canvas ---------- */
+  html[data-view=output], html[data-view=output] body { margin:0; padding:0; background:#000; overflow:hidden; cursor:none; width:100%; height:100%; user-select:none; }
+  html[data-view=output] #ctl { display:none !important; }
+  html[data-view=output] canvas#out { display:block; position:fixed; left:0; top:0; width:100vw; height:100vh; image-rendering:pixelated; }
+
+  /* ---------- control view ---------- */
+  :root { --bg:#14161a; --card:#1d2026; --line:#2e333b; --fg:#e4e6ea; --mut:#8b929c; --acc:#5aa9e6; --warn:#e6b85a; --err:#e66a5a; --ok:#6ac48a; }
+  html:not([data-view=output]) body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, "Segoe UI", sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .ver { color:var(--mut); font-weight:400; font-size:12px; }
+  nav.pages { display:flex; gap:4px; }
+  nav.pages a { padding:6px 14px; border-radius:6px; text-decoration:none; color:var(--fg); background:#25292f; border:1px solid #3a414c; font-weight:600; font-size:13px; }
+  nav.pages a.cur { background:#1f4f78; border-color:#2f6fa5; }
+  #lamp { margin-left:auto; padding:6px 14px; border-radius:6px; font-weight:700; letter-spacing:.03em; }
+  #lamp.off { background:#25292f; color:var(--mut); }
+  #lamp.on  { background:#7a1f1a; color:#fff; box-shadow:0 0 0 2px var(--err); }
+  main { display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:12px; padding:12px 16px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .wide { grid-column:1 / -1; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin:0 0 10px; font-weight:600; }
+  h3 { font-size:12px; color:var(--mut); margin:10px 0 6px; font-weight:600; }
+  label { display:inline-flex; flex-direction:column; gap:2px; font-size:12px; color:var(--mut); margin:0 10px 8px 0; }
+  label.inline { flex-direction:row; align-items:center; gap:6px; color:var(--fg); font-size:13px; }
+  input[type=text], input[type=number], select { background:#0f1114; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:5px 7px; font:inherit; font-size:13px; }
+  input[type=number] { width:86px; }
+  input[type=text].long { width:260px; }
+  button { background:#2a3039; color:var(--fg); border:1px solid #3a414c; border-radius:6px; padding:7px 14px; font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:#1f4f78; border-color:#2f6fa5; }
+  button.go { background:#1f6a3d; border-color:#2f9a5a; font-weight:700; font-size:16px; padding:10px 26px; }
+  button.go.on { background:#7a1f1a; border-color:#a5372f; }
+  button.danger { background:#6a2320; border-color:#a5372f; font-weight:700; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
+  .hint { color:var(--mut); font-size:12px; margin:6px 0 0; }
+  dl.kv { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin:6px 0 0; font-size:13px; }
+  dl.kv dt { color:var(--mut); }
+  dl.kv dd { margin:0; font-family:ui-monospace, Consolas, monospace; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+  #msgs div { margin:3px 0; font-size:13px; }
+  [data-src][hidden], [data-enc][hidden] { display:none !important; }
+  .previews { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-start; }
+  .pv { display:flex; flex-direction:column; gap:4px; }
+  .pv span { font-size:12px; color:var(--mut); }
+  canvas.pvc { background:#000; border:1px solid var(--line); image-rendering:auto; }
+  canvas#loupe { image-rendering:pixelated; }
+  th, td { border-bottom:1px solid var(--line); padding:3px 6px; text-align:left; white-space:nowrap; font-size:13px; }
+  th { color:var(--mut); font-weight:600; position:sticky; top:0; background:var(--card); }
+  .tablewrap { max-height:220px; overflow:auto; }
+  .kbd { font-family:ui-monospace, Consolas, monospace; background:#25292f; border:1px solid #3a414c; border-radius:3px; padding:0 4px; }
+</style>
+</head>
+<body>
+<div id="ctl">
+<header>
+  <h1>VAM <span class="ver" id="ver"></span></h1>
+  <nav class="pages"><a href="print.html">Print</a><a href="calibration.html">Calibration</a><a href="holovam.html" class="cur">HoloVAM</a></nav>
+  <span class="ver">images for the 4f system</span>
+  <div id="lamp" class="off">—</div>
+</header>
+<main>
+
+  <section class="card">
+    <h2>1 · DMD window</h2>
+    <div class="row">
+      <button id="btnOpen" class="primary">Open DMD window</button>
+      <button id="btnFs">Fullscreen</button>
+      <button id="btnBlack">Force black</button>
+    </div>
+    <div class="row">
+      <label>DMD<select id="dmd">
+        <option value="dlp9500">DLP9500 · 1920 × 1080 · 10.8 µm</option>
+        <option value="pro4500p">PRO4500 pattern mode · 912 × 1140 (diamond)</option>
+        <option value="pro4500v">PRO4500 video mode · 1280 × 800 (scaled, not 1:1)</option>
+        <option value="custom">custom</option>
+      </select></label>
+      <label>Width (px)<input type="number" id="tW" min="16" step="1"></label>
+      <label>Height (px)<input type="number" id="tH" min="16" step="1"></label>
+      <label>Pitch x (µm)<input type="number" id="pX" step="any"></label>
+      <label>Pitch y (µm)<input type="number" id="pY" step="any"></label>
+    </div>
+    <dl class="kv">
+      <dt>Link</dt><dd id="oLink">—</dd>
+      <dt>Window</dt><dd id="oSize">—</dd>
+      <dt>Fullscreen</dt><dd id="oFs">—</dd>
+    </dl>
+    <p class="hint">Frames are drawn at the DMD's own resolution, one image pixel per mirror, with no scaling or smoothing.
+      The DMD window must be fullscreen at that resolution and browser zoom must be 100 % (<span class="kbd">⌘0</span>).
+      If fullscreen is refused, click once inside the DMD window.</p>
+  </section>
+
+  <section class="card">
+    <h2>2 · PRO4500 USB (only if the DMD is the PRO4500)</h2>
+    <div class="row">
+      <button id="btnHid" class="primary">Connect projector USB</button>
+      <button id="btnPat">Pattern mode</button>
+      <button id="btnVid">Video mode</button>
+    </div>
+    <div class="row">
+      <label>LED current (dlp.py units)<input type="number" id="ledCur" value="110" min="0" max="255" step="1"></label>
+      <button id="btnLedOn">UV LED on</button>
+      <button id="btnLedOff" class="danger">LEDs off</button>
+    </div>
+    <dl class="kv">
+      <dt>USB</dt><dd id="pUsb">—</dd>
+      <dt>Mode</dt><dd id="pMode">—</dd>
+      <dt>LED</dt><dd id="pLed">—</dd>
+    </dl>
+    <p class="hint">Skip this card with the DLP9500 and the 405 nm laser. Pattern mode gives 1:1 mirrors with a linear gray response.</p>
+  </section>
+
+  <section class="card wide">
+    <h2>3 · Image</h2>
+    <div class="row">
+      <label>Source<select id="src">
+        <optgroup label="Shapes">
+          <option value="circle">circle</option>
+          <option value="ring">ring</option>
+          <option value="rect">rectangle / square</option>
+          <option value="cross">cross</option>
+          <option value="slits">double slit</option>
+          <option value="spots">spot array</option>
+          <option value="text">text</option>
+        </optgroup>
+        <optgroup label="Image file">
+          <option value="image">uploaded image (PNG / JPG)</option>
+        </optgroup>
+        <optgroup label="Test patterns (exact per pixel)">
+          <option value="grating">grating</option>
+          <option value="checker">checkerboard</option>
+          <option value="full">full on</option>
+        </optgroup>
+      </select></label>
+
+      <span data-src="circle"><label>Diameter (px)<input type="number" id="sD" value="300" min="1" step="1"></label></span>
+      <span data-src="ring"><label>Outer Ø (px)<input type="number" id="sRo" value="400" min="1" step="1"></label>
+        <label>Inner Ø (px)<input type="number" id="sRi" value="300" min="0" step="1"></label></span>
+      <span data-src="rect"><label>Width (px)<input type="number" id="sRw" value="300" min="1" step="1"></label>
+        <label>Height (px)<input type="number" id="sRh" value="300" min="1" step="1"></label></span>
+      <span data-src="cross"><label>Length (px)<input type="number" id="sCl" value="400" min="1" step="1"></label>
+        <label>Line width (px)<input type="number" id="sCw" value="40" min="1" step="1"></label></span>
+      <span data-src="slits"><label>Slit width (px)<input type="number" id="sSw" value="20" min="1" step="1"></label>
+        <label>Slit length (px)<input type="number" id="sSl" value="400" min="1" step="1"></label>
+        <label>Centre spacing (px)<input type="number" id="sSs" value="120" min="1" step="1"></label></span>
+      <span data-src="spots"><label>Columns<input type="number" id="sNx" value="5" min="1" step="1"></label>
+        <label>Rows<input type="number" id="sNy" value="5" min="1" step="1"></label>
+        <label>Spacing (px)<input type="number" id="sSp" value="100" min="1" step="1"></label>
+        <label>Dot Ø (px)<input type="number" id="sDd" value="30" min="1" step="1"></label></span>
+      <span data-src="text"><label>Text<input type="text" id="sTx" value="VAM" class="long"></label>
+        <label>Letter height (px)<input type="number" id="sTh" value="300" min="4" step="1"></label>
+        <label>Font<select id="sTf"><option value="700 {h}px Helvetica, Arial, sans-serif">sans bold</option><option value="400 {h}px Helvetica, Arial, sans-serif">sans</option><option value="700 {h}px Courier New, monospace">mono bold</option><option value="700 {h}px Georgia, serif">serif bold</option></select></label></span>
+      <span data-src="image"><label>File<input type="file" id="sFile" accept="image/*"></label>
+        <label>Size<select id="sFit"><option value="native">1 image px = 1 mirror</option><option value="fitH">fit height</option><option value="fitW">fit width</option><option value="fit">fit inside</option></select></label>
+        <label>Resample<select id="sSmooth"><option value="1">smooth</option><option value="0">nearest</option></select></label>
+        <span class="hint" id="sFileInfo">no image loaded</span></span>
+      <span data-src="grating"><label>Period (px)<input type="number" id="gP" value="8" min="0.5" step="any"></label>
+        <label>Angle (°)<input type="number" id="gA" value="0" step="any"></label>
+        <label>Profile<select id="gProf"><option value="binary">binary (square)</option><option value="sine">sinusoidal (gray)</option></select></label>
+        <label>Duty (binary)<input type="number" id="gDuty" value="0.5" min="0" max="1" step="0.05"></label></span>
+      <span data-src="checker"><label>Square size (px)<input type="number" id="cP" value="8" min="1" step="1"></label></span>
+      <span data-src="grating checker full"><label>Aperture Ø (px, 0 = whole DMD)<input type="number" id="aD" value="0" min="0" step="1"></label></span>
+    </div>
+    <div class="row">
+      <label>Offset x (px)<input type="number" id="oX" value="0" step="1"></label>
+      <label>Offset y (px)<input type="number" id="oY" value="0" step="1"></label>
+      <span data-src="circle ring rect cross slits spots text image"><label>Scale<input type="number" id="oS" value="1" min="0.01" step="0.05"></label>
+        <label>Rotation (°)<input type="number" id="oR" value="0" step="any"></label>
+        <label class="inline"><input type="checkbox" id="oAsp" checked> round on the mirrors (pitch x / y)</label></span>
+      <label class="inline"><input type="checkbox" id="oInv"> invert</label>
+    </div>
+    <p class="hint">Arrow keys move the image by 1 px (Shift = 10 px) when no field has focus. Every change is sent straight to the DMD while it is projecting.</p>
+  </section>
+
+  <section class="card">
+    <h2>4 · Encoding</h2>
+    <div class="row">
+      <label>Method<select id="enc">
+        <option value="binary">direct · binary (threshold)</option>
+        <option value="dither">direct · binary, error-diffused (gray after low-pass)</option>
+        <option value="gray">direct · 8-bit gray</option>
+        <option value="lee">Lee hologram · binary, off-axis (+1 order)</option>
+      </select></label>
+    </div>
+    <div class="row">
+      <span data-enc="binary"><label>Threshold (0–1)<input type="number" id="eTh" value="0.5" min="0" max="1" step="0.05"></label></span>
+      <label>On level (0–255)<input type="number" id="eOn" value="255" min="1" max="255" step="1"></label>
+      <span data-enc="lee dither"><label>Image values are<select id="eVal"><option value="intensity">intensity (amplitude = √value)</option><option value="amplitude">amplitude</option></select></label></span>
+    </div>
+    <div class="row" data-enc="lee">
+      <label>Carrier period (px)<input type="number" id="lP" value="4" min="2" step="any"></label>
+      <label>Carrier angle (°)<input type="number" id="lA" value="45" step="any"></label>
+      <label>Lens phase f (mm, 0 = off)<input type="number" id="lF" value="0" step="any"></label>
+    </div>
+    <div class="row">
+      <label class="inline"><input type="checkbox" id="eFx"> flip frame left–right</label>
+      <label class="inline"><input type="checkbox" id="eFy"> flip frame up–down</label>
+    </div>
+    <p class="hint"><b>Direct</b>: the image itself is on the mirrors; an iris around the 0 order in the Fourier plane low-passes it
+      (removes the mirror grid and, with error diffusion, turns dither into gray).
+      <b>Lee</b>: the image modulates a binary carrier grating; put the iris on the +1 order (marked in the Fourier preview)
+      and the image plane shows the target amplitude. Mirror pixel ON = fraction of each carrier period set by asin(A)/π,
+      so a carrier of P px gives about P/2 amplitude steps: a longer period means finer gray but orders closer together.</p>
+  </section>
+
+  <section class="card">
+    <h2>5 · Project</h2>
+    <div class="row">
+      <button id="btnProj" class="go">Project on DMD</button>
+      <label class="inline"><input type="checkbox" id="live" checked> live updates</label>
+      <button id="btnPng">Download frame PNG</button>
+    </div>
+    <dl class="kv">
+      <dt>Frame</dt><dd id="fInfo">—</dd>
+      <dt>Mirrors on</dt><dd id="fOn">—</dd>
+      <dt>Size on DMD</dt><dd id="fPhys">—</dd>
+    </dl>
+    <div id="msgs"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>6 · Preview</h2>
+    <div class="row">
+      <button id="btnFft" class="primary">Compute Fourier plane</button>
+      <label class="inline"><input type="checkbox" id="fftAuto" checked> recompute on change</label>
+      <label>FFT window<select id="fftN"><option value="512">512 px</option><option value="1024" selected>1024 px</option><option value="2048">2048 px</option></select></label>
+      <label>Iris on<select id="irisOn"><option value="auto">auto (+1 for Lee, 0 otherwise)</option><option value="0">0 order</option><option value="1">+1 order</option></select></label>
+      <span class="hint" id="fftInfo"></span>
+    </div>
+    <div class="previews">
+      <div class="pv"><span>Frame on the DMD (whole frame)</span><canvas id="pv" class="pvc" style="width:480px"></canvas></div>
+      <div class="pv"><span>1:1 mirrors under the mouse (64 × 64, ×4)</span><canvas id="loupe" class="pvc" width="256" height="256" style="width:256px;height:256px"></canvas></div>
+      <div class="pv"><span>Fourier plane |FFT| (log), centred on the frame axis · orange = iris</span><canvas id="fft" class="pvc" width="512" height="512" style="width:512px;height:512px"></canvas></div>
+    </div>
+    <p class="hint">The Fourier preview is the ideal far field of the frame alone. The DMD's own mirror grating and blaze replicate it at the DMD diffraction orders;
+      use the replica the blaze makes brightest. For the PRO4500 diamond array the axes are approximate.</p>
+  </section>
+
+  <section class="card">
+    <h2>7 · 4f geometry</h2>
+    <div class="row">
+      <label>λ (nm)<input type="number" id="qL" value="405" step="any"></label>
+      <label>f₁ (mm)<input type="number" id="qF1" value="200" step="any"></label>
+      <label>f₂ (mm)<input type="number" id="qF2" value="200" step="any"></label>
+      <label>Iris Ø (mm)<input type="number" id="qI" value="1" min="0" step="any"></label>
+    </div>
+    <dl class="kv" id="qOut"></dl>
+    <p class="hint">Fourier-plane position of spatial frequency ν on the DMD: x = λ·f₁·ν. Magnification DMD → image plane = f₂ / f₁ (inverted).</p>
+  </section>
+
+  <section class="card">
+    <h2>8 · Presets</h2>
+    <div class="row">
+      <select id="prSel" style="min-width:180px"></select>
+      <button id="prLoad">Load</button>
+      <button id="prDel">Delete…</button>
+    </div>
+    <div class="row">
+      <input type="text" id="prName" placeholder="preset name" class="long">
+      <button id="prSave" class="primary">Save current</button>
+    </div>
+    <p class="hint">Presets keep every field on this page, and the uploaded image when it is under about 2 MB. They live in this browser only.</p>
+  </section>
+
+  <section class="card wide">
+    <h2>9 · Projection log</h2>
+    <div class="row">
+      <button id="btnLogCsv" class="primary">Download log CSV</button>
+      <button id="btnLogClear">Clear log…</button>
+    </div>
+    <div class="tablewrap"><table id="logT"><thead></thead><tbody></tbody></table></div>
+  </section>
+</main>
+</div>
+
+<script src="dlpc350.js"></script>
+<script>
+'use strict';
+const VERSION = 'holovam.html v0.1';
+const IS_OUTPUT = document.documentElement.dataset.view === 'output';
+
+/* =====================================================================
+   DMD (OUTPUT) WINDOW: canvas only, frames drawn 1:1.
+   ===================================================================== */
+function runOutput() {
+  document.getElementById('ctl').remove();
+  document.title = 'HoloVAM output';
+  const cv = document.createElement('canvas'); cv.id = 'out'; document.body.appendChild(cv);
+  const ctx = cv.getContext('2d', { alpha: false, colorSpace: 'srgb' });
+  ctx.imageSmoothingEnabled = false;
+  let W = 0, H = 0, frame = null, scene = 'black';
+  const post = (m) => { const c = window.opener; if (c && !c.closed) c.postMessage(Object.assign({ __holo: 1 }, m), '*'); };
+
+  function paint() {
+    if (!W || !H) return;
+    ctx.fillStyle = 'rgb(0,0,0)'; ctx.fillRect(0, 0, W, H);
+    if (scene !== 'frame' || !frame) return;
+    const { w, h, px } = frame;
+    const id = ctx.createImageData(w, h), d = id.data;
+    for (let i = 0, j = 0; i < px.length; i++, j += 4) { const v = px[i]; d[j] = v; d[j + 1] = v; d[j + 2] = v; d[j + 3] = 255; }
+    // 1:1, centred if the window is not the frame size (never scaled)
+    ctx.putImageData(id, Math.floor((W - w) / 2), Math.floor((H - h) / 2));
+  }
+  function setSize(w, h) {
+    if (w === W && h === H) return;
+    W = w; H = h; cv.width = W; cv.height = H; ctx.imageSmoothingEnabled = false; paint(); sendState();
+  }
+  try {
+    new ResizeObserver((es) => {
+      const e = es[0];
+      if (e.devicePixelContentBoxSize) setSize(e.devicePixelContentBoxSize[0].inlineSize, e.devicePixelContentBoxSize[0].blockSize);
+      else setSize(Math.round(e.contentRect.width * devicePixelRatio), Math.round(e.contentRect.height * devicePixelRatio));
+    }).observe(cv, { box: 'device-pixel-content-box' });
+  } catch (_) { const f = () => setSize(Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio)); addEventListener('resize', f); f(); }
+
+  function sendState() {
+    post({ type: 'state', W, H, dpr: devicePixelRatio, fs: !!document.fullscreenElement, scene,
+      frame: frame ? { w: frame.w, h: frame.h, id: frame.id } : null });
+  }
+  async function goFs() {
+    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (_) {}
+    try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {}
+  }
+  addEventListener('click', goFs);
+  addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') goFs(); });
+  addEventListener('contextmenu', e => e.preventDefault());
+  setTimeout(goFs, 300);
+  document.addEventListener('fullscreenchange', sendState);
+  document.addEventListener('visibilitychange', sendState);
+
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || !m.__holo || e.source !== window.opener) return;
+    if (m.type === 'black') { scene = 'black'; paint(); sendState(); }
+    else if (m.type === 'frame') { frame = { w: m.w, h: m.h, px: new Uint8Array(m.buf), id: m.id }; scene = 'frame'; paint(); sendState(); }
+    else if (m.type === 'fullscreen') goFs().then(() => setTimeout(() => post({ type: 'fsResult', ok: !!document.fullscreenElement }), 200));
+    else if (m.type === 'ping') sendState();
+  });
+  setInterval(sendState, 500);
+  sendState();
+}
+
+/* =====================================================================
+   FRAME GENERATION (pure functions, also used for tests)
+   ===================================================================== */
+const Holo = (() => {
+  // Render the source into an amplitude map A (0..1), W×H.
+  function sourceMap(p, img) {
+    const W = p.W, H = p.H, A = new Float32Array(W * H);
+    const cx = W / 2 + p.oX, cy = H / 2 + p.oY;
+    if (p.src === 'grating' || p.src === 'checker' || p.src === 'full') {
+      const th = p.gA * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), r2 = p.aD > 0 ? (p.aD / 2) ** 2 : Infinity;
+      for (let y = 0; y < H; y++) {
+        const dy = y + 0.5 - cy;
+        for (let x = 0; x < W; x++) {
+          const dx = x + 0.5 - cx;
+          if (dx * dx + dy * dy > r2) continue;
+          let v;
+          if (p.src === 'full') v = 1;
+          else if (p.src === 'checker') v = ((Math.floor((x - Math.round(cx)) / p.cP) + Math.floor((y - Math.round(cy)) / p.cP)) & 1) ? 0 : 1;
+          else {
+            const u = (x - Math.round(cx)) * c + (y - Math.round(cy)) * s;   // integer grid → exact period
+            if (p.gProf === 'sine') v = 0.5 + 0.5 * Math.cos(2 * Math.PI * u / p.gP);
+            else { const f = u / p.gP - Math.floor(u / p.gP); v = f < p.gDuty ? 1 : 0; }
+          }
+          A[y * W + x] = v;
+        }
+      }
+    } else {
+      const cv = (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (p.oAsp && p.pX > 0 && p.pY > 0) ctx.scale(1, p.pX / p.pY);   // round on the mirrors
+      ctx.rotate(p.oR * Math.PI / 180);
+      ctx.scale(p.oS, p.oS);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#fff';
+      const circ = (x, y, d) => { ctx.beginPath(); ctx.arc(x, y, d / 2, 0, 2 * Math.PI); ctx.fill(); };
+      switch (p.src) {
+        case 'circle': circ(0, 0, p.sD); break;
+        case 'ring': ctx.beginPath(); ctx.arc(0, 0, p.sRo / 2, 0, 2 * Math.PI); ctx.arc(0, 0, Math.max(0, p.sRi / 2), 0, 2 * Math.PI, true); ctx.fill('evenodd'); break;
+        case 'rect': ctx.fillRect(-p.sRw / 2, -p.sRh / 2, p.sRw, p.sRh); break;
+        case 'cross': ctx.fillRect(-p.sCl / 2, -p.sCw / 2, p.sCl, p.sCw); ctx.fillRect(-p.sCw / 2, -p.sCl / 2, p.sCw, p.sCl); break;
+        case 'slits': ctx.fillRect(-p.sSs / 2 - p.sSw / 2, -p.sSl / 2, p.sSw, p.sSl); ctx.fillRect(p.sSs / 2 - p.sSw / 2, -p.sSl / 2, p.sSw, p.sSl); break;
+        case 'spots':
+          for (let j = 0; j < p.sNy; j++) for (let i = 0; i < p.sNx; i++)
+            circ((i - (p.sNx - 1) / 2) * p.sSp, (j - (p.sNy - 1) / 2) * p.sSp, p.sDd);
+          break;
+        case 'text': {
+          ctx.font = p.sTf.replace('{h}', String(p.sTh));
+          ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+          const m = ctx.measureText(p.sTx || '');
+          const asc = m.actualBoundingBoxAscent || p.sTh * 0.72, desc = m.actualBoundingBoxDescent || 0;
+          ctx.fillText(p.sTx || '', 0, (asc - desc) / 2);
+          break;
+        }
+        case 'image':
+          if (img) {
+            const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+            const Hr = (p.oAsp && p.pX > 0 && p.pY > 0) ? H * p.pY / p.pX : H;   // frame height in the drawing's units
+            let k = 1;
+            if (p.sFit === 'fitH') k = Hr / ih; else if (p.sFit === 'fitW') k = W / iw; else if (p.sFit === 'fit') k = Math.min(W / iw, Hr / ih);
+            ctx.imageSmoothingEnabled = !!p.sSmooth; ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, -iw * k / 2, -ih * k / 2, iw * k, ih * k);
+          }
+          break;
+      }
+      ctx.restore();
+      const d = ctx.getImageData(0, 0, W, H).data;
+      for (let i = 0, j = 0; i < A.length; i++, j += 4) A[i] = (0.2126 * d[j] + 0.7152 * d[j + 1] + 0.0722 * d[j + 2]) / 255;
+    }
+    if (p.oInv) for (let i = 0; i < A.length; i++) A[i] = 1 - A[i];
+    return A;
+  }
+
+  // Encode A into the 8-bit frame that goes on the mirrors.
+  function encode(p, A) {
+    const W = p.W, H = p.H, out = new Uint8Array(W * H), on = Math.max(1, Math.min(255, Math.round(p.eOn)));
+    const amp = (v) => p.eVal === 'intensity' ? Math.sqrt(Math.max(0, v)) : Math.max(0, Math.min(1, v));
+    if (p.enc === 'gray') {
+      for (let i = 0; i < A.length; i++) out[i] = Math.round(Math.max(0, Math.min(1, A[i])) * on);
+    } else if (p.enc === 'binary') {
+      for (let i = 0; i < A.length; i++) out[i] = A[i] >= p.eTh && A[i] > 0 ? on : 0;
+    } else if (p.enc === 'dither') {
+      const e = new Float32Array(W * H);
+      for (let i = 0; i < A.length; i++) e[i] = amp(A[i]);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = y * W + x, v = e[i], q = v >= 0.5 ? 1 : 0, err = v - q;
+        out[i] = q ? on : 0;
+        if (x + 1 < W) e[i + 1] += err * 7 / 16;
+        if (y + 1 < H) { if (x > 0) e[i + W - 1] += err * 3 / 16; e[i + W] += err * 5 / 16; if (x + 1 < W) e[i + W + 1] += err / 16; }
+      }
+    } else if (p.enc === 'lee') {
+      const th = p.lA * Math.PI / 180, kx = Math.cos(th) / p.lP, ky = Math.sin(th) / p.lP;
+      const lam = p.qL * 1e-6, F = p.lF, px = p.pX * 1e-3, py = p.pY * 1e-3;     // mm
+      const lens = F !== 0 && isFinite(F) && px > 0 && py > 0;
+      const cx = W / 2 + p.oX, cy = H / 2 + p.oY;
+      for (let y = 0; y < H; y++) {
+        const Y = (y + 0.5 - cy) * py;
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x, a = amp(A[i]);
+          if (a <= 0) continue;
+          const w = Math.asin(Math.min(1, a)) / Math.PI;           // duty 0..0.5 → +1-order amplitude sin(πw) = a
+          let ph = (x + 0.5) * kx + (y + 0.5) * ky + 0.0123;         // carrier at pixel centres, in periods (tiny offset breaks exact ties)
+          if (lens) { const X = (x + 0.5 - cx) * px; ph -= (X * X + Y * Y) / (2 * lam * F); }   // −πr²/(λF) / 2π
+          let f = ph - Math.floor(ph); if (f > 0.5) f = 1 - f;        // distance to nearest carrier crest, in periods
+          if (f < w / 2) out[i] = on;
+        }
+      }
+    }
+    if (p.eFx) for (let y = 0; y < H; y++) out.subarray(y * W, y * W + W).reverse();
+    if (p.eFy) { const t = new Uint8Array(W); for (let y = 0; y < H >> 1; y++) { const a = out.subarray(y * W, y * W + W), b = out.subarray((H - 1 - y) * W, (H - y) * W); t.set(a); a.set(b); b.set(t); } }
+    return out;
+  }
+
+  // In-place radix-2 FFT
+  function fft1(re, im, n, inv) {
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = (inv ? 2 : -2) * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang), h = len >> 1;
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < h; k++) {
+          const a = i + k, b = a + h, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+          const ncr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = ncr;
+        }
+      }
+    }
+  }
+  // |FFT| of an N×N window of the frame centred at (cx, cy); returns fft-shifted magnitudes (DC at N/2, N/2).
+  function fftMag(frame, W, H, cx, cy, N) {
+    const re = new Float64Array(N * N), im = new Float64Array(N * N);
+    const x0 = Math.round(cx - N / 2), y0 = Math.round(cy - N / 2);
+    for (let y = 0; y < N; y++) { const sy = y0 + y; if (sy < 0 || sy >= H) continue;
+      for (let x = 0; x < N; x++) { const sx = x0 + x; if (sx >= 0 && sx < W) re[y * N + x] = frame[sy * W + sx] / 255; } }
+    const rr = new Float64Array(N), ri = new Float64Array(N);
+    for (let y = 0; y < N; y++) { const o = y * N; for (let x = 0; x < N; x++) { rr[x] = re[o + x]; ri[x] = im[o + x]; } fft1(rr, ri, N, false); for (let x = 0; x < N; x++) { re[o + x] = rr[x]; im[o + x] = ri[x]; } }
+    for (let x = 0; x < N; x++) { for (let y = 0; y < N; y++) { rr[y] = re[y * N + x]; ri[y] = im[y * N + x]; } fft1(rr, ri, N, false); for (let y = 0; y < N; y++) { re[y * N + x] = rr[y]; im[y * N + x] = ri[y]; } }
+    const mag = new Float32Array(N * N), hN = N >> 1;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const sx = (x + hN) % N, sy = (y + hN) % N, i = sy * N + sx;
+      mag[y * N + x] = Math.hypot(re[i], im[i]);
+    }
+    return mag;
+  }
+  return { sourceMap, encode, fftMag, fft1 };
+})();
+window.Holo = Holo;
+
+/* =====================================================================
+   CONTROL WINDOW
+   ===================================================================== */
+function runControl() {
+  const $ = id => document.getElementById(id);
+  $('ver').textContent = 'holovam ' + VERSION.replace('holovam.html ', '');
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('holovam.' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem('holovam.' + k, JSON.stringify(v)); return true; } catch (_) { return false; } },
+  };
+  function msg(cls, text) {
+    const d = document.createElement('div'); d.className = cls;
+    d.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+    $('msgs').prepend(d); while ($('msgs').children.length > 8) $('msgs').lastChild.remove();
+  }
+
+  // ---------------- fields ----------------
+  const DMDS = {
+    dlp9500: { tW: 1920, tH: 1080, pX: 10.8, pY: 10.8 },
+    pro4500p: { tW: 912, tH: 1140, pX: 10.8, pY: 5.4 },
+    pro4500v: { tW: 1280, tH: 800, pX: 7.69, pY: 7.70 },
+  };
+  const NUM = ['tW', 'tH', 'pX', 'pY', 'sD', 'sRo', 'sRi', 'sRw', 'sRh', 'sCl', 'sCw', 'sSw', 'sSl', 'sSs', 'sNx', 'sNy', 'sSp', 'sDd', 'sTh',
+    'gP', 'gA', 'gDuty', 'cP', 'aD', 'oX', 'oY', 'oS', 'oR', 'eTh', 'eOn', 'lP', 'lA', 'lF', 'qL', 'qF1', 'qF2', 'qI', 'ledCur'];
+  const SEL = ['dmd', 'src', 'sTf', 'sFit', 'sSmooth', 'gProf', 'enc', 'eVal', 'fftN', 'irisOn', 'sTx'];
+  const CHK = ['oAsp', 'oInv', 'eFx', 'eFy', 'live', 'fftAuto'];
+  const ALL = NUM.concat(SEL, CHK);
+  function getFields() {
+    const f = {};
+    for (const id of NUM.concat(SEL)) f[id] = $(id).value;
+    for (const id of CHK) f[id] = $(id).checked;
+    return f;
+  }
+  function setFields(f) {
+    for (const id of NUM.concat(SEL)) if (f[id] != null) $(id).value = f[id];
+    for (const id of CHK) if (f[id] != null) $(id).checked = !!f[id];
+  }
+  function params() {
+    const p = {};
+    for (const id of NUM) { const v = parseFloat($(id).value); p[id] = isFinite(v) ? v : 0; }
+    for (const id of SEL) p[id] = $(id).value;
+    for (const id of CHK) p[id] = $(id).checked;
+    p.W = Math.max(16, Math.round(p.tW)); p.H = Math.max(16, Math.round(p.tH));
+    p.sSmooth = p.sSmooth === '1';
+    if (!(p.gP > 0)) p.gP = 1; if (!(p.cP >= 1)) p.cP = 1; if (!(p.lP >= 2)) p.lP = 2; if (!(p.oS > 0)) p.oS = 1;
+    p.sNx = Math.max(1, Math.min(200, Math.round(p.sNx))); p.sNy = Math.max(1, Math.min(200, Math.round(p.sNy)));
+    return p;
+  }
+  setFields(store.get('fields', {}));
+  if (!store.get('fields', null)) applyDmd();
+
+  // ---------------- image file ----------------
+  let img = null, imgUrl = null, imgName = '';
+  function setImage(url, name) {
+    return new Promise((res) => {
+      const im = new Image();
+      im.onload = () => { img = im; imgUrl = url; imgName = name || 'image'; $('sFileInfo').textContent = `${imgName} · ${im.naturalWidth} × ${im.naturalHeight}`; res(true); };
+      im.onerror = () => { msg('err', 'Could not read that image.'); res(false); };
+      im.src = url;
+    });
+  }
+  const savedImg = store.get('image', null);
+  if (savedImg) setImage(savedImg.url, savedImg.name).then(schedule);
+  $('sFile').addEventListener('change', () => {
+    const f = $('sFile').files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = async () => {
+      if (await setImage(r.result, f.name)) {
+        $('src').value = 'image';
+        if (r.result.length < 2.5e6) store.set('image', { url: r.result, name: f.name }); else { store.set('image', null); msg('warn', 'Image is large: it is used now but not remembered after a reload.'); }
+        changed();
+      }
+    };
+    r.readAsDataURL(f);
+  });
+
+  function applyDmd() {
+    const d = DMDS[$('dmd').value]; if (!d) return;
+    for (const k in d) $(k).value = d[k];
+  }
+  $('dmd').addEventListener('change', () => { applyDmd(); changed(); });
+  for (const id of ['tW', 'tH', 'pX', 'pY']) $(id).addEventListener('input', () => { $('dmd').value = Object.keys(DMDS).find(k => ['tW', 'tH', 'pX', 'pY'].every(q => +$(q).value === DMDS[k][q])) || 'custom'; });
+
+  function showGroups() {
+    const s = $('src').value, e = $('enc').value;
+    document.querySelectorAll('[data-src]').forEach(el => { el.hidden = !el.dataset.src.split(' ').includes(s); });
+    document.querySelectorAll('[data-enc]').forEach(el => { el.hidden = !el.dataset.enc.split(' ').includes(e); });
+  }
+
+  // ---------------- compute + render ----------------
+  let cur = null, frameId = 0, pending = false;
+  function changed() {
+    store.set('fields', getFields());
+    showGroups();
+    schedule();
+  }
+  function schedule() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; rebuild(); }); } }
+  for (const id of ALL) { $(id).addEventListener('input', changed); $(id).addEventListener('change', changed); }
+
+  function rebuild() {
+    const p = params();
+    const t0 = performance.now();
+    const A = Holo.sourceMap(p, img);
+    const fr = Holo.encode(p, A);
+    let on = 0, sum = 0, minx = p.W, maxx = -1, miny = p.H, maxy = -1;
+    for (let y = 0; y < p.H; y++) for (let x = 0; x < p.W; x++) {
+      const v = fr[y * p.W + x]; if (!v) continue;
+      on++; sum += v; if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y;
+    }
+    cur = { p, frame: fr, id: ++frameId, on, mean: sum / fr.length, bbox: maxx >= 0 ? [minx, miny, maxx, maxy] : null, ms: performance.now() - t0 };
+    drawPreview();
+    renderInfo();
+    renderGeom();
+    if (projecting && $('live').checked && !sameAsSent(fr)) sendFrame('update');
+    if ($('fftAuto').checked) scheduleFft();
+  }
+
+  function drawPreview() {
+    const { p, frame } = cur, cv = $('pv');
+    if (cv.width !== p.W || cv.height !== p.H) { cv.width = p.W; cv.height = p.H; }
+    cv.style.width = Math.min(480, Math.round(480 * p.W / Math.max(p.W, p.H * p.pY / p.pX || p.H))) + 'px';
+    cv.style.height = Math.round(parseFloat(cv.style.width) * (p.H / p.W) * (p.pY > 0 && p.pX > 0 ? p.pY / p.pX : 1)) + 'px';   // physical aspect
+    const ctx = cv.getContext('2d'), id = ctx.createImageData(p.W, p.H), d = id.data;
+    for (let i = 0, j = 0; i < frame.length; i++, j += 4) { const v = frame[i]; d[j] = v; d[j + 1] = v; d[j + 2] = v; d[j + 3] = 255; }
+    ctx.putImageData(id, 0, 0);
+    drawLoupe();
+  }
+  let loupeAt = null;
+  $('pv').addEventListener('mousemove', (e) => {
+    const r = $('pv').getBoundingClientRect();
+    loupeAt = [Math.floor((e.clientX - r.left) / r.width * $('pv').width), Math.floor((e.clientY - r.top) / r.height * $('pv').height)];
+    drawLoupe();
+  });
+  function drawLoupe() {
+    if (!cur) return;
+    const { p, frame } = cur, ctx = $('loupe').getContext('2d');
+    const [mx, my] = loupeAt || [Math.round(p.W / 2 + p.oX), Math.round(p.H / 2 + p.oY)];
+    const id = ctx.createImageData(64, 64), d = id.data;
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+      const sx = mx - 32 + x, sy = my - 32 + y, j = (y * 64 + x) * 4;
+      const v = sx >= 0 && sx < p.W && sy >= 0 && sy < p.H ? frame[sy * p.W + sx] : 40;
+      d[j] = v; d[j + 1] = sx >= 0 && sx < p.W && sy >= 0 && sy < p.H ? v : 0; d[j + 2] = v; d[j + 3] = 255;
+    }
+    const tmp = new OffscreenCanvas(64, 64); tmp.getContext('2d').putImageData(id, 0, 0);
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(tmp, 0, 0, 256, 256);
+    ctx.fillStyle = '#5aa9e6'; ctx.font = '11px ui-monospace, monospace'; ctx.fillText(`x ${mx}  y ${my}`, 4, 252);
+  }
+
+  function renderInfo() {
+    const { p, on, mean, bbox, ms } = cur;
+    $('fInfo').textContent = `${p.W} × ${p.H} · ${p.enc}${p.enc === 'lee' ? ` · carrier ${p.lP} px @ ${p.lA}°` : ''} · ${ms.toFixed(0)} ms`;
+    $('fOn').textContent = `${on.toLocaleString()} (${(100 * on / (p.W * p.H)).toFixed(2)} %) · mean level ${mean.toFixed(1)}`;
+    if (bbox && p.pX > 0 && p.pY > 0) {
+      const w = bbox[2] - bbox[0] + 1, h = bbox[3] - bbox[1] + 1;
+      $('fPhys').textContent = `${w} × ${h} px = ${(w * p.pX / 1000).toFixed(3)} × ${(h * p.pY / 1000).toFixed(3)} mm` +
+        (p.qF1 > 0 ? ` → image plane ${(w * p.pX / 1000 * p.qF2 / p.qF1).toFixed(3)} × ${(h * p.pY / 1000 * p.qF2 / p.qF1).toFixed(3)} mm` : '');
+    } else $('fPhys').textContent = bbox ? '—' : 'nothing on';
+    const fits = !linked() || !ost || (ost.W === p.W && ost.H === p.H);
+    if (!fits) $('fInfo').innerHTML += ` <span class="warn">≠ DMD window ${ost.W} × ${ost.H} (drawn centred, unscaled)</span>`;
+  }
+
+  // ---------------- 4f numbers ----------------
+  function carrier(p) {
+    if (p.enc === 'lee') return { nu: 1 / p.lP, th: p.lA, what: 'Lee carrier' };
+    if (p.src === 'grating') return { nu: 1 / p.gP, th: p.gA, what: 'grating' };
+    if (p.src === 'checker') return { nu: 1 / (2 * p.cP), th: 0, what: 'checker (also at 90°)' };
+    return null;
+  }
+  function renderGeom() {
+    const p = params(), lam = p.qL * 1e-6, rows = [];
+    const ok = lam > 0 && p.qF1 > 0 && p.pX > 0 && p.pY > 0;
+    if (!ok) { $('qOut').innerHTML = '<dt>—</dt><dd>enter λ, f₁ and the pitch</dd>'; return; }
+    const pxm = p.pX * 1e-3, pym = p.pY * 1e-3;
+    rows.push(['Nyquist edge (Fourier plane)', `±${(lam * p.qF1 / (2 * pxm)).toFixed(2)} mm (x) · ±${(lam * p.qF1 / (2 * pym)).toFixed(2)} mm (y)`]);
+    const c = carrier(p);
+    if (c) {
+      const th = c.th * Math.PI / 180, fx = c.nu * Math.cos(th) / pxm, fy = c.nu * Math.sin(th) / pym;   // cycles/mm
+      const X = lam * p.qF1 * fx, Y = lam * p.qF1 * fy, R = Math.hypot(X, Y);
+      rows.push([`+1 order (${c.what})`, `x ${X.toFixed(3)} mm, y ${Y.toFixed(3)} mm · ${R.toFixed(3)} mm from the 0 order`]);
+      rows.push(['Largest iris on +1', `Ø ${R.toFixed(3)} mm (above this the 0-order band overlaps; ~Ø ${(R * 0.8).toFixed(2)} mm is safer)`]);
+    }
+    if (p.qI > 0) {
+      const nuMax = (p.qI / 2) / (lam * p.qF1);   // cycles/mm passed on the DMD
+      rows.push(['Iris passes, on the DMD', `≤ ${nuMax.toFixed(2)} cycles/mm → finest period ${(1000 / nuMax / p.pX).toFixed(1)} px (x)`]);
+      if (p.qF2 > 0) rows.push(['Resolution at image plane', `~${(1e3 * 1.22 * lam * p.qF2 / p.qI).toFixed(1)} µm (1.22 λ f₂ / D)`]);
+    }
+    if (p.qF2 > 0) rows.push(['Magnification', `${(p.qF2 / p.qF1).toFixed(3)} (inverted) · DMD ${(p.W * pxm).toFixed(2)} × ${(p.H * pym).toFixed(2)} mm → ${(p.W * pxm * p.qF2 / p.qF1).toFixed(2)} × ${(p.H * pym * p.qF2 / p.qF1).toFixed(2)} mm`]);
+    $('qOut').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+  }
+
+  // ---------------- Fourier preview ----------------
+  let fftTimer = null;
+  function scheduleFft() { clearTimeout(fftTimer); fftTimer = setTimeout(drawFft, 250); }
+  $('btnFft').addEventListener('click', drawFft);
+  function drawFft() {
+    if (!cur) return;
+    const { p, frame } = cur, N = +$('fftN').value, t0 = performance.now();
+    const cx = p.W / 2 + p.oX, cy = p.H / 2 + p.oY;
+    const mag = Holo.fftMag(frame, p.W, p.H, cx, cy, N);
+    // log scale, max-pool to 512
+    const D = 512, k = N / D, out = new Float32Array(D * D);
+    let mx = 0;
+    for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) {
+      let m = 0;
+      for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) { const v = mag[(y * k + j) * N + x * k + i]; if (v > m) m = v; }
+      if (k < 1) m = mag[Math.floor(y * k) * N + Math.floor(x * k)];
+      const v = Math.log1p(m); out[y * D + x] = v; if (v > mx) mx = v;
+    }
+    const ctx = $('fft').getContext('2d'), id = ctx.createImageData(D, D), d = id.data;
+    for (let i = 0; i < out.length; i++) { const v = Math.round(255 * Math.pow(out[i] / (mx || 1), 1.5)); d[4 * i] = v; d[4 * i + 1] = v; d[4 * i + 2] = v; d[4 * i + 3] = 255; }
+    ctx.putImageData(id, 0, 0);
+    // overlays: axes, orders, iris
+    const s = D / N, c0 = D / 2;
+    ctx.strokeStyle = 'rgba(90,169,230,.35)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(c0 + .5, 0); ctx.lineTo(c0 + .5, D); ctx.moveTo(0, c0 + .5); ctx.lineTo(D, c0 + .5); ctx.stroke();
+    const c = carrier(p);
+    let orderXY = [0, 0];
+    if (c) {
+      const th = c.th * Math.PI / 180, bx = N * c.nu * Math.cos(th) * (p.eFx ? -1 : 1), by = N * c.nu * Math.sin(th) * (p.eFy ? -1 : 1);
+      orderXY = [bx, by];
+      ctx.strokeStyle = '#6ac48a';
+      for (const sg of [1, -1]) { const x = c0 + sg * bx * s, y = c0 + sg * by * s; ctx.beginPath(); ctx.arc(x, y, 7, 0, 2 * Math.PI); ctx.stroke(); }
+      ctx.fillStyle = '#6ac48a'; ctx.font = '12px ui-monospace, monospace'; ctx.fillText('+1', c0 + bx * s + 9, c0 + by * s - 9);
+    }
+    const lam = p.qL * 1e-6;
+    let irisSel = $('irisOn').value; if (irisSel === 'auto') irisSel = p.enc === 'lee' ? '1' : '0';
+    if (p.qI > 0 && lam > 0 && p.qF1 > 0 && p.pX > 0 && p.pY > 0) {
+      const nu = (p.qI / 2) / (lam * p.qF1);                       // cycles/mm
+      const rx = N * nu * p.pX * 1e-3 * s, ry = N * nu * p.pY * 1e-3 * s;
+      const [ox, oy] = irisSel === '1' && c ? orderXY : [0, 0];
+      ctx.strokeStyle = '#e6b85a'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(c0 + ox * s, c0 + oy * s, Math.max(1, rx), Math.max(1, ry), 0, 0, 2 * Math.PI); ctx.stroke();
+    }
+    $('fftInfo').textContent = `window ${N} × ${N} centred on (${Math.round(cx)}, ${Math.round(cy)}) · edges = ±½ cycle/px · ${(performance.now() - t0).toFixed(0)} ms`;
+  }
+
+  // ---------------- DMD window link ----------------
+  let out = null, ost = null, lastSeen = 0, projecting = false;
+  const send = (m, transfer) => { if (!out || out.closed) return false; out.postMessage(Object.assign({ __holo: 1 }, m), '*', transfer || []); return true; };
+  const linked = () => out && !out.closed && Date.now() - lastSeen < 2000;
+  addEventListener('message', (e) => {
+    const m = e.data; if (!m || !m.__holo) return;
+    if (e.source !== out) out = e.source;
+    lastSeen = Date.now();
+    if (m.type === 'state') { ost = m; renderHw(); }
+    else if (m.type === 'fsResult' && !m.ok) msg('warn', 'Chrome refused fullscreen without a click in that window: click once inside the DMD window.');
+  });
+  setInterval(renderHw, 500);
+  $('btnOpen').addEventListener('click', async () => {
+    const p = params();
+    let feat = `popup,width=${Math.min(p.W, 1200)},height=${Math.min(p.H, 800)}`;
+    if ('getScreenDetails' in window) {
+      try {
+        const sd = await window.getScreenDetails();
+        const s = sd.screens.find(x => /LCr|4500|DLP|9500|ITE/i.test(x.label)) || sd.screens.find(x => !x.isPrimary);
+        if (s) feat = `popup,left=${s.availLeft},top=${s.availTop},width=${s.availWidth},height=${s.availHeight},fullscreen`;
+      } catch (_) {}
+    }
+    const w = window.open(location.href.split('#')[0].split('?')[0] + '?view=output', 'holovam_output', feat);
+    if (!w) return msg('err', 'Popup blocked: click again or allow pop-ups for this site.');
+    out = w;
+    setTimeout(() => send({ type: 'fullscreen' }), 800);
+  });
+  $('btnFs').addEventListener('click', () => {
+    if (!out || out.closed) return msg('err', 'Open the DMD window first.');
+    try { out.postMessage({ __holo: 1, type: 'fullscreen' }, { targetOrigin: '*', delegate: 'fullscreen' }); } catch (_) { send({ type: 'fullscreen' }); }
+  });
+  $('btnBlack').addEventListener('click', () => stopProjecting('black'));
+
+  function describe(p) {
+    const s = {
+      circle: `circle Ø${p.sD}`, ring: `ring Ø${p.sRo}/${p.sRi}`, rect: `rect ${p.sRw}×${p.sRh}`, cross: `cross ${p.sCl}/${p.sCw}`,
+      slits: `double slit w${p.sSw} l${p.sSl} d${p.sSs}`, spots: `spots ${p.sNx}×${p.sNy} @${p.sSp} Ø${p.sDd}`, text: `text "${p.sTx}" h${p.sTh}`,
+      image: `image ${imgName || '(none)'} ${p.sFit}`, grating: `grating ${p.gP}px ${p.gA}° ${p.gProf}${p.gProf === 'binary' ? ' d' + p.gDuty : ''}`,
+      checker: `checker ${p.cP}px`, full: 'full on',
+    }[p.src] || p.src;
+    const geo = ['grating', 'checker', 'full'].includes(p.src) ? (p.aD ? ` ap Ø${p.aD}` : '') : ` ×${p.oS} ${p.oR}°`;
+    return `${s}${geo} off(${p.oX},${p.oY})${p.oInv ? ' inv' : ''}`;
+  }
+  let sentFrame = null;
+  function sameAsSent(fr) {
+    if (!sentFrame || sentFrame.length !== fr.length) return false;
+    for (let i = 0; i < fr.length; i++) if (sentFrame[i] !== fr[i]) return false;
+    return true;
+  }
+  function sendFrame(action) {
+    if (!cur) return false;
+    sentFrame = cur.frame;
+    const buf = cur.frame.slice().buffer;
+    if (!send({ type: 'frame', w: cur.p.W, h: cur.p.H, buf, id: cur.id }, [buf])) return false;
+    logAction(action);
+    return true;
+  }
+  $('btnProj').addEventListener('click', () => {
+    if (projecting) return stopProjecting('black');
+    if (!linked()) return msg('err', 'Open the DMD window first (section 1).');
+    if (!cur) rebuild();
+    if (ost && (ost.W !== cur.p.W || ost.H !== cur.p.H)) msg('warn', `DMD window is ${ost.W} × ${ost.H}, frame is ${cur.p.W} × ${cur.p.H}: drawn centred, unscaled.`);
+    if (ost && !ost.fs) msg('warn', 'DMD window is not fullscreen.');
+    projecting = true; sendFrame('project'); renderHw();
+  });
+  function stopProjecting(why) {
+    const was = projecting; projecting = false;
+    send({ type: 'black' });
+    if (was) logAction(why);
+    renderHw();
+  }
+  $('btnPng').addEventListener('click', () => {
+    if (!cur) return;
+    const { p, frame } = cur, cv = document.createElement('canvas'); cv.width = p.W; cv.height = p.H;
+    const ctx = cv.getContext('2d'), id = ctx.createImageData(p.W, p.H);
+    for (let i = 0; i < frame.length; i++) { id.data[4 * i] = id.data[4 * i + 1] = id.data[4 * i + 2] = frame[i]; id.data[4 * i + 3] = 255; }
+    ctx.putImageData(id, 0, 0);
+    cv.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `holovam_${p.src}_${p.enc}_${p.W}x${p.H}_${new Date().toISOString().replace(/[:.]/g, '-')}.png`; a.click(); }, 'image/png');
+  });
+
+  // arrow keys nudge the image
+  addEventListener('keydown', (e) => {
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement && document.activeElement.tagName)) return;
+    const st = e.shiftKey ? 10 : 1, mv = { ArrowLeft: ['oX', -st], ArrowRight: ['oX', st], ArrowUp: ['oY', -st], ArrowDown: ['oY', st] }[e.key];
+    if (!mv) return;
+    e.preventDefault(); $(mv[0]).value = (+$(mv[0]).value || 0) + mv[1]; changed();
+  });
+
+  // ---------------- PRO4500 USB ----------------
+  const proj = window.VamProjector ? new VamProjector() : null;
+  async function refreshProj() { if (!proj || !proj.connected) return; try { await proj.readMode(); await proj.readLed(); } catch (_) {} renderHw(); }
+  if (proj) { proj.addEventListener('led', renderHw); proj.addEventListener('mode', renderHw); proj.addEventListener('status', renderHw); proj.autoConnect().then(refreshProj).catch(() => {}); }
+  $('btnHid').addEventListener('click', async () => {
+    try { await proj.connect(); await proj.ledOff(); msg('ok', 'Projector USB connected; LEDs switched off.'); await refreshProj(); }
+    catch (e) { if (e.name !== 'NotFoundError') msg('err', 'Projector USB: ' + e.message); }
+  });
+  $('btnPat').addEventListener('click', async () => {
+    try { const r = await proj.setPatternMode(); msg('ok', `Pattern mode running (input ${r.input.width}×${r.input.height}).`); } catch (e) { msg('err', 'Pattern mode: ' + e.message); }
+    refreshProj();
+  });
+  $('btnVid').addEventListener('click', async () => { try { await proj.setVideoMode(); msg('ok', 'Video mode.'); } catch (e) { msg('err', 'Video mode: ' + e.message); } refreshProj(); });
+  $('btnLedOn').addEventListener('click', async () => {
+    if (!linked() || !ost.fs) msg('warn', 'DMD window is not fullscreen: the LED now shines through whatever the Mac shows there.');
+    try { await proj.ledUv(+$('ledCur').value); msg('warn', `UV LED on (${$('ledCur').value}).`); } catch (e) { msg('err', 'UV on: ' + e.message); }
+  });
+  $('btnLedOff').addEventListener('click', () => proj.ledOff().catch(e => msg('err', 'LEDs off: ' + e.message)));
+
+  function renderHw() {
+    const c = linked();
+    $('oLink').innerHTML = c ? '<span class="ok">connected</span>' : (out && !out.closed ? '<span class="warn">waiting…</span>' : '<span class="err">not open</span>');
+    if (c && ost) {
+      const p = cur ? cur.p : params(), match = ost.W === p.W && ost.H === p.H;
+      $('oSize').innerHTML = `<span class="${match && ost.dpr === 1 ? 'ok' : 'err'}">${ost.W} × ${ost.H} px, ratio ${+ost.dpr.toFixed(3)}</span>` +
+        (ost.dpr !== 1 ? ' — browser zoom: press ⌘0' : '') + (match ? '' : ` — frame is ${p.W} × ${p.H}`);
+      $('oFs').innerHTML = ost.fs ? '<span class="ok">yes</span>' : '<span class="err">no (click inside the DMD window)</span>';
+    } else { $('oSize').textContent = '—'; $('oFs').textContent = '—'; }
+    if (projecting && out && out.closed) { projecting = false; logAction('window closed'); }
+    $('btnProj').textContent = projecting ? 'Stop (black)' : 'Project on DMD';
+    $('btnProj').classList.toggle('on', projecting);
+    const pc = proj && proj.connected;
+    $('pUsb').innerHTML = pc ? '<span class="ok">connected</span>' : '<span class="warn">not connected</span>';
+    $('pMode').innerHTML = pc && proj.mode ? (proj.mode === 'pattern' ? '<span class="ok">pattern (linear, 1:1)</span>' : 'video') : '—';
+    $('pLed').innerHTML = pc && proj.led ? (proj.led.uv ? `<span class="err">${proj.ledDesc()}</span>` : `<span class="ok">${proj.ledDesc()}</span>`) : '—';
+    for (const id of ['btnPat', 'btnVid', 'btnLedOn', 'btnLedOff']) $(id).disabled = !pc;
+    const uv = pc && proj.led && proj.led.uv, lamp = $('lamp');
+    lamp.textContent = [c ? (ost && ost.scene === 'frame' ? 'PROJECTING' : 'BLACK') : 'NO DMD WINDOW'].concat(pc ? [uv ? 'UV ON' : 'UV off'] : []).join(' · ');
+    lamp.className = (c && ost && ost.scene === 'frame') || uv ? 'on' : 'off';
+  }
+
+  // ---------------- presets ----------------
+  let presets = store.get('presets', {});
+  function renderPresets() {
+    const names = Object.keys(presets).sort();
+    $('prSel').innerHTML = names.length ? names.map(n => `<option>${n.replace(/</g, '&lt;')}</option>`).join('') : '<option value="">(none saved)</option>';
+  }
+  $('prSave').addEventListener('click', () => {
+    const name = $('prName').value.trim() || `${$('src').value} · ${$('enc').value} · ${new Date().toLocaleString()}`;
+    const pr = { fields: getFields(), image: null, saved: new Date().toISOString() };
+    if ($('src').value === 'image' && imgUrl) { if (imgUrl.length < 2.5e6) pr.image = { url: imgUrl, name: imgName }; else msg('warn', 'Preset saved without the image (too large to keep in the browser).'); }
+    presets[name] = pr;
+    if (!store.set('presets', presets)) { delete presets[name]; return msg('err', 'Browser storage is full: preset not saved.'); }
+    renderPresets(); $('prSel').value = name; msg('ok', `Preset “${name}” saved.`);
+  });
+  $('prLoad').addEventListener('click', async () => {
+    const pr = presets[$('prSel').value]; if (!pr) return;
+    setFields(pr.fields);
+    if (pr.image) await setImage(pr.image.url, pr.image.name);
+    changed(); msg('ok', `Preset “${$('prSel').value}” loaded.`);
+  });
+  let delArm = 0;
+  $('prDel').addEventListener('click', () => {
+    const n = $('prSel').value; if (!presets[n]) return;
+    if (Date.now() - delArm > 3000) { delArm = Date.now(); $('prDel').textContent = 'Click again to delete'; setTimeout(() => { $('prDel').textContent = 'Delete…'; }, 3000); return; }
+    delete presets[n]; store.set('presets', presets); renderPresets(); $('prDel').textContent = 'Delete…'; delArm = 0;
+  });
+
+  // ---------------- log ----------------
+  let log = store.get('log', []), lastUpdateLog = 0, updTimer = null;
+  const LOGCOLS = ['timestamp', 'action', 'pattern', 'encoding', 'frame', 'on_pct', 'window', 'fullscreen', 'led', 'page'];
+  function logAction(action) {
+    if (!cur) return;
+    const p = cur.p;
+    const row = {
+      timestamp: new Date().toISOString(), action, pattern: describe(p),
+      encoding: p.enc + (p.enc === 'lee' ? ` P${p.lP} ${p.lA}°${p.lF ? ' f' + p.lF : ''}` : p.enc === 'binary' ? ` th${p.eTh}` : '') + ` on${p.eOn}${p.eFx ? ' fx' : ''}${p.eFy ? ' fy' : ''}`,
+      frame: `${p.W}x${p.H}`, on_pct: (100 * cur.on / (p.W * p.H)).toFixed(3),
+      window: ost ? `${ost.W}x${ost.H}@${ost.dpr}` : '', fullscreen: ost ? (ost.fs ? 'yes' : 'no') : '',
+      led: proj && proj.connected && proj.led ? proj.ledDesc() : '', page: VERSION,
+    };
+    if (action === 'update') {        // collapse bursts of live edits into one row per second
+      clearTimeout(updTimer);
+      updTimer = setTimeout(() => { if (projecting) { log.push(Object.assign(row, { timestamp: new Date().toISOString() })); saveLog(); } }, 1000);
+      return;
+    }
+    log.push(row); saveLog();
+  }
+  function saveLog() { if (log.length > 2000) log = log.slice(-2000); store.set('log', log); renderLog(); }
+  function renderLog() {
+    const show = ['timestamp', 'action', 'pattern', 'encoding', 'frame', 'on_pct', 'fullscreen'];
+    $('logT').tHead.innerHTML = '<tr>' + show.map(c => `<th>${c}</th>`).join('') + '</tr>';
+    $('logT').tBodies[0].innerHTML = log.slice(-100).reverse().map(r => '<tr>' + show.map(c => `<td>${String(r[c] ?? '').replace(/</g, '&lt;')}</td>`).join('') + '</tr>').join('');
+  }
+  $('btnLogCsv').addEventListener('click', () => {
+    const esc = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const csv = [LOGCOLS.join(',')].concat(log.map(r => LOGCOLS.map(c => esc(r[c])).join(','))).join('\r\n') + '\r\n';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'holovam_projections.csv'; a.click();
+  });
+  let clrArm = 0;
+  $('btnLogClear').addEventListener('click', () => {
+    if (Date.now() - clrArm > 3000) { clrArm = Date.now(); $('btnLogClear').textContent = `Click again to delete ${log.length} rows`; setTimeout(() => { $('btnLogClear').textContent = 'Clear log…'; }, 3000); return; }
+    log = []; saveLog(); $('btnLogClear').textContent = 'Clear log…'; clrArm = 0;
+  });
+
+  showGroups(); renderPresets(); renderLog(); rebuild(); renderHw();
+}
+
+if (IS_OUTPUT) runOutput(); else runControl();
+</script>
+</body>
+</html>
