@@ -73,8 +73,11 @@
     const rmax = Math.sqrt(r2), height = mx[2] - mn[2];
     const rAllowed = o.vialDiameterMm / 2 - (o.marginMm || 0);
     let scale;
+    const unitW = mx[0] - mn[0], unitD = mx[1] - mn[1];
     const fitScale = Math.min(rAllowed * (o.fill || 1) / rmax, o.maxHeightMm > 0 ? o.maxHeightMm / height : Infinity);
     if (o.mode === 'scale') scale = o.scale;                       // user scale (mm per STL unit)
+    else if (o.mode === 'height') scale = o.sizeMm / height;        // final height in mm
+    else if (o.mode === 'width') scale = o.sizeMm / Math.max(unitW, unitD);   // final largest width in mm
     else if (o.mode === 'auto') scale = Math.min(o.scale || 1, fitScale);   // real size unless it doesn't fit
     else scale = fitScale;                                         // 'fit': fill the vial
     for (let i = 0; i < out.length; i++) out[i] *= scale;
@@ -83,7 +86,7 @@
     if (o.maxHeightMm > 0 && height * scale > o.maxHeightMm + 1e-6) warnings.push(`object height ${(height * scale).toFixed(2)} mm exceeds the projected height ${o.maxHeightMm.toFixed(2)} mm`);
     return {
       tris: out, scale, radiusMm: rmax * scale, heightMm: height * scale,
-      widthMm: (mx[0] - mn[0]) * scale, depthMm: (mx[1] - mn[1]) * scale, warnings,
+      widthMm: unitW * scale, depthMm: unitD * scale, warnings,
     };
   };
 
@@ -137,6 +140,36 @@
     return { vol, filled };
   };
 
+  // Is every slice a solid disk centred on the rotation axis? (binary mask is only valid then)
+  // For each row: rmax = farthest filled voxel from the axis; inside 0.5*rmax nothing may be empty,
+  // and inside (rmax - 2 px) at most 2 % may be empty. Rows narrower than 3 px are skipped.
+  S.solidRound = function (vol, nxy, nz) {
+    const half = (nxy - 1) / 2, n2 = nxy * nxy;
+    const d2 = new Float32Array(n2);
+    for (let j = 0; j < nxy; j++) for (let i = 0; i < nxy; i++) d2[j * nxy + i] = (i - half) ** 2 + (j - half) ** 2;
+    let worst = null, rows = 0;
+    for (let r = 0; r < nz; r++) {
+      const b = r * n2;
+      let rm2 = -1;
+      for (let k = 0; k < n2; k++) if (vol[b + k] && d2[k] > rm2) rm2 = d2[k];
+      if (rm2 < 0) continue;
+      const rm = Math.sqrt(rm2);
+      if (rm < 3) continue;
+      rows++;
+      const rIn = rm - 2, rCore = 0.5 * rm;
+      let inside = 0, empty = 0, coreEmpty = 0;
+      for (let k = 0; k < n2; k++) {
+        if (d2[k] > rIn * rIn) continue;
+        inside++;
+        if (!vol[b + k]) { empty++; if (d2[k] <= rCore * rCore) coreEmpty++; }
+      }
+      const frac = inside ? empty / inside : 0;
+      const bad = coreEmpty > 0 || frac > 0.02;
+      if (bad && (!worst || frac > worst.emptyFrac)) worst = { row: r, emptyFrac: frac, coreEmpty, rPx: rm };
+    }
+    return { ok: !worst && rows > 0, rows, worst };
+  };
+
   // Max-intensity views for the preview: side (x vs row) and top (x vs y).
   S.views = function (vol, nxy, nz) {
     const side = new Uint8Array(nxy * nz), top = new Uint8Array(nxy * nxy);
@@ -171,6 +204,22 @@
       acc += texture(vol, vec3(tc, zc)).r;
     }
     o = vec4(acc, 0.0, 0.0, 1.0);
+  }`;
+  // Box smoothing along u (width = 2*h+1 columns), applied to the plain projection before the ramp:
+  // the ramp turns the voxel staircase into pixel ripple, which would otherwise set the brightness scale.
+  const FS_SMOOTH = `#version 300 es
+  precision highp float;
+  uniform sampler2D p; uniform int n, h;
+  out vec4 o;
+  void main(){
+    ivec2 ij = ivec2(gl_FragCoord.xy);
+    float acc = 0.0;
+    for (int k = -8; k <= 8; k++) {
+      if (k < -h || k > h) continue;
+      int x = ij.x + k;
+      if (x >= 0 && x < n) acc += texelFetch(p, ivec2(x, ij.y), 0).r;
+    }
+    o = vec4(acc / float(2 * h + 1), 0.0, 0.0, 1.0);
   }`;
   // Ram-Lak ramp filter along u (spatial kernel: 1/4 at 0, -1/(pi^2 k^2) at odd k).
   const FS_RAMP = `#version 300 es
@@ -214,10 +263,14 @@
     return { tex, fb };
   }
 
-  // opts: { nAngles, filter: 'ramp'|'none', halfShift (columns, applied on odd projector rows),
+  // opts: { nAngles, filter: 'ramp'|'none'|'binary', halfShift (columns, applied on odd projector rows),
   //        topRow (projector row of the object's first row: sets the odd/even parity), gain (0..1],
-  //        percentile (scale this percentile of the positive values to 255 x gain, clipping above; 100 = maximum), onProgress }
-  // returns { frames: Uint8Array(nA*nz*nu), nA, nu, nz, angles, pmax, ms }
+  //        smooth (box width in columns before the ramp: 1 = off, 3, 5),
+  //        norm: { mode: 'fraction', value: f }  -> 255 x gain at f x the brightest value (clips above)
+  //            | { mode: 'percentile', value: p } -> 255 x gain at the p-th percentile of the positive values
+  //        (legacy: percentile: p), onProgress }
+  //   'binary': 255 x gain wherever the ray crosses at least half a voxel of the part, else 0 (no filter).
+  // returns { frames: Uint8Array(nA*nz*nu), nA, nu, nz, angles, pmax, pref, norm, clippedFrac, predict, ms }
   S.makeSinogram = async function (vol, nxy, nz, opts) {
     const t0 = performance.now();
     const nA = opts.nAngles || 360, nu = nxy;
@@ -236,12 +289,13 @@
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
       [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
 
-    const pProj = compile(gl, VS, FS_PROJ), pRamp = compile(gl, VS, FS_RAMP);
-    const A = floatTarget(gl, nu, nz), B = floatTarget(gl, nu, nz);
+    const pProj = compile(gl, VS, FS_PROJ), pRamp = compile(gl, VS, FS_RAMP), pSmooth = compile(gl, VS, FS_SMOOTH);
+    const A = floatTarget(gl, nu, nz), B = floatTarget(gl, nu, nz), C = floatTarget(gl, nu, nz);
     gl.viewport(0, 0, nu, nz);
     gl.bindVertexArray(gl.createVertexArray());
     const buf = new Float32Array(nu * nz * 4);
-    const ramp = opts.filter === 'ramp';
+    const ramp = opts.filter === 'ramp', binary = opts.filter === 'binary';
+    const sh = ramp ? Math.max(0, Math.min(8, Math.floor(((opts.smooth || 1) - 1) / 2))) : 0;
     const angles = new Float32Array(nA);
     for (let k = 0; k < nA; k++) angles[k] = k * 360 / nA;
 
@@ -258,21 +312,32 @@
       gl.uniform1i(gl.getUniformLocation(pProj, 'nz'), nz);
       gl.uniform1i(gl.getUniformLocation(pProj, 'par'), (opts.topRow || 0) & 1);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      let src = A;
+      if (sh > 0) {
+        gl.useProgram(pSmooth);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, C.fb);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.tex);
+        gl.uniform1i(gl.getUniformLocation(pSmooth, 'p'), 1);
+        gl.uniform1i(gl.getUniformLocation(pSmooth, 'n'), nu);
+        gl.uniform1i(gl.getUniformLocation(pSmooth, 'h'), sh);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        src = C;
+      }
       if (ramp) {
         gl.useProgram(pRamp);
         gl.bindFramebuffer(gl.FRAMEBUFFER, B.fb);
-        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.tex);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, src.tex);
         gl.uniform1i(gl.getUniformLocation(pRamp, 'p'), 1);
         gl.uniform1i(gl.getUniformLocation(pRamp, 'n'), nu);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
-      gl.readPixels(0, 0, nu, nz, gl.RGBA, gl.FLOAT, buf);   // reads the bound framebuffer (A or B)
+      gl.readPixels(0, 0, nu, nz, gl.RGBA, gl.FLOAT, buf);   // reads the bound framebuffer (A, or B after the ramp)
     };
     const yieldUI = () => new Promise(r => setTimeout(r, 0));
 
     // pass 1: global maximum and a sample of the positive values (for percentile scaling)
     let pmax = 0;
-    const pct = opts.percentile && opts.percentile < 100 ? opts.percentile : 100;
+    const norm = opts.norm || { mode: 'percentile', value: opts.percentile || 100 };
     const sample = [];
     let nPos = 0;
     for (let k = 0; k < nA; k++) {
@@ -284,29 +349,115 @@
       if (k % 8 === 0) { opts.onProgress && opts.onProgress(0.5 * k / nA, `projecting ${k}/${nA} (pass 1: scale)`); await yieldUI(); }
     }
     if (!(pmax > 0)) throw new Error('empty sinogram: the object did not land inside the voxel grid');
-    let pref = pmax;
-    if (pct < 100 && sample.length > 100) {
-      const sv = Float32Array.from(sample).sort();
-      pref = sv[Math.min(sv.length - 1, Math.floor(pct / 100 * sv.length))];
-    }
+    const gain = opts.gain || 1;
+    const sv = Float32Array.from(sample).sort();
+    const pctVal = (p) => p >= 100 || sv.length < 100 ? pmax : sv[Math.min(sv.length - 1, Math.floor(p / 100 * sv.length))];
+    const refOf = (nm) => nm.mode === 'fraction' ? Math.max(1e-9, Math.min(1, nm.value || 1)) * pmax : pctVal(nm.value || 100);
+    // what each brightness setting would give (from the sample): mean lit gray (0..1) and clipped fraction of lit pixels
+    const predictFor = (ref) => {
+      if (binary) return { meanLit: gain, clipped: 0 };
+      const g = gain * 255 / ref; let lit = 0, sum = 0, clip = 0;
+      for (let i = 0; i < sv.length; i++) {
+        const q = Math.round(sv[i] * g); if (q < 1) continue;
+        lit++; if (q > 255) { clip++; sum += 255; } else sum += q;
+      }
+      return { meanLit: lit ? sum / lit / 255 : 0, clipped: lit ? clip / lit : 0 };
+    };
+    const predict = [];
+    for (const f of [1, 0.6, 0.4, 0.25]) predict.push(Object.assign({ label: f === 1 ? 'brightest' : `${f} × brightest`, mode: 'fraction', value: f }, predictFor(f * pmax)));
+    for (const p of [99.9, 99.5]) predict.push(Object.assign({ label: `${p}th pct`, mode: 'percentile', value: p }, predictFor(pctVal(p))));
+    const pref = binary ? 1 : refOf(norm);
     // pass 2: quantize. Frame layout [k][row][u]; GL row y = projector row (we wrote row = gl_FragCoord.y).
     const frames = new Uint8Array(nA * nz * nu);
-    const g = (opts.gain || 1) * 255 / pref;
-    let clipped = 0;
+    const g = gain * 255 / pref, gBin = Math.round(gain * 255);
+    let clipped = 0, nLit = 0;
     for (let k = 0; k < nA; k++) {
       render(k);
       const off = k * nz * nu;
       for (let i = 0; i < nu * nz; i++) {
         const v = buf[4 * i];
+        if (binary) { frames[off + i] = v >= 0.5 ? gBin : 0; continue; }
         if (v <= 0) { frames[off + i] = 0; continue; }
         const q = Math.round(v * g);
+        if (q >= 1) nLit++;
         if (q > 255) { frames[off + i] = 255; clipped++; } else frames[off + i] = q;
       }
       if (k % 8 === 0) { opts.onProgress && opts.onProgress(0.5 + 0.5 * k / nA, `projecting ${k}/${nA} (pass 2: frames)`); await yieldUI(); }
     }
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     opts.onProgress && opts.onProgress(1, 'done');
-    return { frames, nA, nu, nz, angles, pmax, pref, percentile: pct, clippedFrac: nPos ? clipped / nPos : 0, ms: performance.now() - t0 };
+    return { frames, nA, nu, nz, angles, pmax, pref, norm: binary ? { mode: 'binary', value: 1 } : norm,
+      percentile: norm.mode === 'percentile' ? norm.value : null, clippedFrac: nLit ? clipped / nLit : 0,
+      smooth: sh * 2 + 1, filter: opts.filter, predict, ms: performance.now() - t0 };
+  };
+
+  // ---------------------------------------------------------------- dose check
+  // Back-project the frames of a few rows (straight rays, no absorption) and compare the light the part gets with
+  // the light just outside it and inside enclosed holes. All values are relative to the part's median dose in that row.
+  //   weakest: 2nd percentile of the part (its least-lit surfaces, e.g. a bore wall)
+  //   outside: median of the 1–3 px ring just outside the part (where overgrowth starts)
+  //   holes:   mean of empty pixels enclosed by the part in that slice (null if none)
+  // A clean print needs weakest > outside (and holes well below both).
+  S.doseCheck = function (sino, vol, nxy, opts) {
+    const { frames, nA, nu, nz, angles } = sino;
+    const half = (nxy - 1) / 2, R = (nu - 1) / 2, n2 = nxy * nxy;
+    const rows = (opts && opts.rows) || [0.25, 0.5, 0.75].map(f => Math.min(nz - 1, Math.floor(f * nz)));
+    const par = ((opts && opts.topRow) || 0) & 1, hs = (opts && opts.halfShift) || 0;
+    const res = [];
+    const cs = Array.from(angles, a => [Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)]);
+    for (const row of rows) {
+      const T = vol.subarray(row * n2, (row + 1) * n2);
+      let any = false; for (let i = 0; i < n2; i++) if (T[i]) { any = true; break; }
+      if (!any) continue;
+      const shift = ((row + par) & 1) ? hs : 0;
+      const D = new Float32Array(n2);
+      for (let k = 0; k < nA; k++) {
+        const c = cs[k][0], s = cs[k][1], base = k * nz * nu + row * nu;
+        for (let y = 0; y < nxy; y++) {
+          const Y = y - half;
+          let i = -(0 - half) * s + Y * c + R - shift;     // u + R - shift at x = 0
+          for (let x = 0; x < nxy; x++, i -= s) {
+            const i0 = Math.floor(i), w = i - i0;
+            let v = 0;
+            if (i0 >= 0 && i0 < nu) v += (1 - w) * frames[base + i0];
+            if (i0 + 1 >= 0 && i0 + 1 < nu) v += w * frames[base + i0 + 1];
+            D[y * nxy + x] += v;
+          }
+        }
+      }
+      for (let i = 0; i < n2; i++) D[i] /= nA * 255;
+      // ring 1–3 px outside the part (8-neighbour dilation), and enclosed empty pixels (not reachable from the border)
+      let m = Uint8Array.from(T, v => v ? 1 : 0);
+      const ring = [];
+      for (let it = 0; it < 3; it++) {
+        const m2 = m.slice();
+        for (let y = 1; y < nxy - 1; y++) for (let x = 1; x < nxy - 1; x++) {
+          const i = y * nxy + x; if (m[i]) continue;
+          if (m[i - 1] || m[i + 1] || m[i - nxy] || m[i + nxy] || m[i - nxy - 1] || m[i - nxy + 1] || m[i + nxy - 1] || m[i + nxy + 1]) { m2[i] = 2; ring.push(D[i]); }
+        }
+        m = m2;
+      }
+      const seen = new Uint8Array(n2), stack = [];
+      for (let x = 0; x < nxy; x++) { stack.push(x, (nxy - 1) * nxy + x); }
+      for (let y = 0; y < nxy; y++) { stack.push(y * nxy, y * nxy + nxy - 1); }
+      while (stack.length) {
+        const i = stack.pop(); if (seen[i] || T[i]) continue; seen[i] = 1;
+        const x = i % nxy, y = (i - x) / nxy;
+        if (x > 0) stack.push(i - 1); if (x < nxy - 1) stack.push(i + 1); if (y > 0) stack.push(i - nxy); if (y < nxy - 1) stack.push(i + nxy);
+      }
+      const part = [], holes = [];
+      for (let i = 0; i < n2; i++) { if (T[i]) part.push(D[i]); else if (!seen[i]) holes.push(D[i]); }
+      const srt = a => Float32Array.from(a).sort();
+      const p = srt(part), med = p[Math.floor(p.length / 2)];
+      const rg = srt(ring);
+      res.push({ row, median: med, weakest: p[Math.floor(0.02 * (p.length - 1))] / med,
+        outside: rg.length ? rg[Math.floor(rg.length / 2)] / med : 0,
+        holes: holes.length > 3 ? holes.reduce((a, b) => a + b, 0) / holes.length / med : null });
+    }
+    if (!res.length) return null;
+    const hs2 = res.filter(r => r.holes != null);
+    return { rows: res, weakest: Math.min(...res.map(r => r.weakest)), outside: Math.max(...res.map(r => r.outside)),
+      holes: hs2.length ? Math.max(...hs2.map(r => r.holes)) : null, median: res[Math.floor(res.length / 2)].median };
   };
 
   // ---------------------------------------------------------------- npz export / import

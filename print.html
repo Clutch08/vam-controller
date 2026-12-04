@@ -48,6 +48,11 @@
   .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
   code { font-family:ui-monospace, Consolas, monospace; background:#0f1114; padding:1px 4px; border-radius:3px; }
   canvas.view { background:#000; border:1px solid var(--line); image-rendering:pixelated; display:block; }
+  body.simple .adv { display:none !important; }
+  body:not(.simple) .simpleOnly { display:none !important; }
+  #modeSw button { padding:5px 12px; font-size:13px; }
+  #modeSw button.cur { background:#1f4f78; border-color:#2f6fa5; }
+  #willPrint { font-size:15px; margin:6px 0; }
   .views { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-start; }
   .views figure { margin:0; } .views figcaption { color:var(--mut); font-size:11px; margin-top:3px; }
   progress { width:100%; height:10px; }
@@ -67,6 +72,7 @@
 <header>
   <h1>VAM <span class="ver" id="ver"></span></h1>
   <nav class="pages"><a href="print.html" class="cur">Print</a><a href="calibration.html">Calibration</a><a href="holovam.html">HoloVAM</a></nav>
+  <span id="modeSw" class="row" style="margin:0"><button id="btnSimple">Simple</button><button id="btnFull">Full</button></span>
   <div id="lamp" class="off">—</div>
 </header>
 <main>
@@ -122,7 +128,12 @@
   </section>
 
   <!-- 2. geometry -->
-  <section class="card wide">
+  <section class="card simpleOnly">
+    <h2>4 · Vial geometry</h2>
+    <dl class="kv" id="gSummary"></dl>
+    <p class="hint">Set once per setup in <b>Full</b> mode (alignment pattern, axis column, vial width).</p>
+  </section>
+  <section class="card wide adv">
     <h2>4 · Vial geometry (calibrate once per setup; editable while projected)</h2>
     <div class="row">
       <button id="btnGeomShow" class="primary">Project alignment pattern</button>
@@ -146,7 +157,7 @@
       add <span class="kbd">⌥</span> for steps of 10. One column = vial Ø ÷ width; in pattern mode one row = half a column (diamond mirrors).</p>
   </section>
 
-  <section class="card wide">
+  <section class="card wide adv">
     <h2>4b · Test pattern (live: edit while it is projected)</h2>
     <fieldset id="fsTp">
       <label>Shape<select id="tpShape"><option value="full">full field</option><option value="band">vial band (from section 4)</option><option value="rect">rectangle</option></select></label>
@@ -170,17 +181,28 @@
     <h2>5 · Object → sinogram</h2>
     <div id="drop">Drop an <b>.stl</b> here, or <input type="file" id="fStl" accept=".stl"> &nbsp;·&nbsp; or load a sinogram <b>.npz</b>: <input type="file" id="fNpz" accept=".npz"></div>
     <fieldset id="fsObj">
-      <label>Up axis<select id="oUp"><option>z</option><option>y</option><option>x</option><option>-z</option><option>-y</option><option>-x</option></select></label>
-      <label>Rotate about axis (°)<input type="number" id="oRot" value="0" step="any"></label>
-      <label>Size<select id="oMode"><option value="auto">real size (shrink only if it doesn't fit)</option><option value="fit">fill the vial</option><option value="scale">scale factor</option></select></label>
-      <label>Scale (mm per STL unit)<input type="number" id="oScale" value="1" step="any"></label>
-      <label>Wall margin (mm)<input type="number" id="oMargin" value="0.25" step="0.05" min="0"></label>
-      <label>Vertical position<select id="oPos"><option value="center">centre of printable height</option><option value="bottom">at the bottom</option><option value="top">at the top</option></select></label>
-      <label>Angles<input type="number" id="oAngles" value="360" min="8" max="2880" step="1"></label>
-      <label>Filter<select id="oFilter"><option value="ramp">ramp (filtered back-projection), negatives → 0</option><option value="none">none (plain projections)</option></select></label>
-      <label>Scale 255 to<select id="oNorm"><option value="99.9">99.9th percentile (clips 0.1 % of lit pixels)</option><option value="99.5">99.5th percentile (clips 0.5 %)</option><option value="100">brightest pixel (no clipping)</option></select></label>
-      <label>Max gray (gain)<input type="number" id="oGain" value="1" min="0.05" max="1" step="0.05"></label>
+      <label>Up axis (which STL axis points up in the vial)<select id="oUp"><option>z</option><option>y</option><option>x</option><option>-z</option><option>-y</option><option>-x</option></select></label>
+      <label class="adv">Rotate about axis (°)<input type="number" id="oRot" value="0" step="any"></label>
+      <label>Size<select id="oMode"><option value="height">height in mm</option><option value="width">width in mm (widest)</option>
+        <option value="auto" class="adv">real size (shrink only if it doesn't fit)</option><option value="fit" class="adv">fill the vial</option><option value="scale" class="adv">scale factor</option></select></label>
+      <label id="lSizeMm">Size (mm)<input type="number" id="oSizeMm" value="9" step="any" min="0.1"></label>
+      <label id="lScale">Scale (mm per STL unit)<input type="number" id="oScale" value="1" step="any"></label>
+      <label class="adv">Wall margin (mm)<input type="number" id="oMargin" value="0.25" step="0.05" min="0"></label>
+      <label class="adv">Vertical position<select id="oPos"><option value="center">centre of printable height</option><option value="bottom">at the bottom</option><option value="top">at the top</option></select></label>
+      <label class="adv">Angles<input type="number" id="oAngles" value="360" min="8" max="2880" step="1"></label>
+      <label>Pattern<select id="oFilter"><option value="ramp">ramp filter (any part, holes stay open)</option><option value="binary">binary mask (solid round parts only)</option>
+        <option value="none" class="adv">none: plain projections (testing only, holes close)</option></select></label>
+      <label class="adv">Smoothing before the ramp<select id="oSmooth"><option value="3">3 px (default)</option><option value="5">5 px</option><option value="1">off</option></select></label>
+      <label>Brightness: 255 goes at<select id="oNorm">
+        <option value="p99.5">99.5th percentile (default)</option><option value="p99.9">99.9th percentile</option>
+        <option value="f1">brightest pixel (no clipping, least light)</option><option value="f0.6">0.6 × brightest (more light, clips edges)</option>
+        <option value="f0.4">0.4 × brightest (most light, clips edges)</option>
+        <option value="fc" class="adv">custom fraction of brightest…</option></select></label>
+      <label id="lNormC" class="adv">Fraction (0–1)<input type="number" id="oNormC" value="0.5" min="0.05" max="1" step="0.05"></label>
+      <label class="adv">Max gray (gain)<input type="number" id="oGain" value="1" min="0.05" max="1" step="0.05"></label>
     </fieldset>
+    <div id="willPrint"></div>
+    <div id="patInfo" class="hint"></div>
     <div class="row">
       <button id="btnSlice" class="go" disabled>Slice</button>
       <button id="btnExport" disabled>Download sinogram (.npz)</button>
@@ -196,7 +218,10 @@
   <!-- 4. sinogram -->
   <section class="card wide">
     <h2>6 · Sinogram</h2>
-    <div class="row">
+    <dl class="kv" id="sStats"></dl>
+    <div id="sDose"></div>
+    <div id="sPredict" class="hint"></div>
+    <div class="row adv">
       <label style="min-width:260px">Projection angle<input type="range" id="sK" min="0" max="0" value="0" style="width:260px"></label>
       <span id="sKtxt" class="hint"></span>
       <label style="min-width:260px">Sinogram row (height)<input type="range" id="sRow" min="0" max="0" value="0" style="width:260px"></label>
@@ -205,9 +230,8 @@
     </div>
     <div class="views">
       <figure><canvas id="cFrame" class="view" width="200" height="300"></canvas><figcaption>frame at the selected angle (what the projector shows)</figcaption></figure>
-      <figure><canvas id="cSino" class="view" width="200" height="300"></canvas><figcaption>sinogram: across the vial (→) vs angle (↓) at the selected row</figcaption></figure>
+      <figure class="adv"><canvas id="cSino" class="view" width="200" height="300"></canvas><figcaption>sinogram: across the vial (→) vs angle (↓) at the selected row</figcaption></figure>
     </div>
-    <dl class="kv" id="sStats"></dl>
   </section>
 
   <!-- 5. print -->
@@ -216,10 +240,10 @@
     <fieldset id="fsPrint">
       <label>Speed (deg/s)<input type="number" id="pSpeed" value="30" step="any" min="1"></label>
       <label>Exposure time T (s)<input type="number" id="pT" value="60" step="any" min="0.5"></label>
-      <label>Direction<select id="pDir"><option value="1">frames follow +angle</option><option value="-1">reversed</option></select></label>
-      <label>Mirror across vial<select id="pMirror"><option value="0">no</option><option value="1">yes</option></select></label>
-      <label>Angle offset (°)<input type="number" id="pOff" value="0" step="any"></label>
-      <label>Display lead (ms)<input type="number" id="pLead" value="25" step="1"></label>
+      <label class="adv">Direction<select id="pDir"><option value="1">frames follow +angle</option><option value="-1">reversed</option></select></label>
+      <label class="adv">Mirror across vial<select id="pMirror"><option value="0">no</option><option value="1">yes</option></select></label>
+      <label class="adv">Angle offset (°)<input type="number" id="pOff" value="0" step="any"></label>
+      <label class="adv">Display lead (ms)<input type="number" id="pLead" value="25" step="1"></label>
       <label class="inline"><input type="checkbox" id="pDry"> dry run (UV LED stays off)</label>
       <label>Print name / notes<input type="text" id="pNote" style="width:220px"></label>
     </fieldset>
@@ -231,7 +255,7 @@
     <div id="big">—</div>
     <div id="runInfo" class="hint"></div>
     <div id="msgs"></div>
-    <p class="hint"><b>Direction / mirror / offset:</b> the optics can mirror the image and the stage may turn either way. Print a test part with a clearly
+    <p class="hint adv"><b>Direction / mirror / offset:</b> the optics can mirror the image and the stage may turn either way. Print a test part with a clearly
       asymmetric feature once; if it comes out mirrored or smeared, flip one of these. <b>Display lead</b> shifts frame selection ahead to cover the
       ~1–2 frame delay between the browser and the mirrors.</p>
   </section>
@@ -253,7 +277,7 @@
 <script src="slicer.js"></script>
 <script>
 'use strict';
-const VERSION = 'print.html v0.3';
+const VERSION = 'print.html v0.4';
 const IS_OUTPUT = document.documentElement.dataset.view === 'output';
 const absNow = () => performance.timeOrigin + performance.now();
 
@@ -436,14 +460,42 @@ function runControl() {
   }
 
   // ---------------- persisted plain fields ----------------
-  const plain = ['ledCur', 'stTestSpeed', 'gStyle', 'gGray', 'oUp', 'oRot', 'oMode', 'oScale', 'oMargin', 'oPos', 'oAngles', 'oFilter', 'oNorm', 'oGain',
+  const plain = ['ledCur', 'stTestSpeed', 'gStyle', 'gGray', 'oUp', 'oRot', 'oMode', 'oScale', 'oSizeMm', 'oMargin', 'oPos', 'oAngles', 'oFilter', 'oSmooth', 'oNorm', 'oNormC', 'oGain',
     'pSpeed', 'pT', 'pDir', 'pMirror', 'pOff', 'pLead', 'pNote'];
   const saved = store.get('fields', {});
+  // v0.3 → v0.4: brightness values were bare percentiles
+  if (saved.oNorm && /^\d/.test(saved.oNorm)) saved.oNorm = saved.oNorm === '100' ? 'f1' : 'p' + saved.oNorm;
   for (const id of plain) {
     if (saved[id] != null) $(id).value = saved[id];
     $(id).addEventListener('input', () => { saved[id] = $(id).value; store.set('fields', saved); });
     $(id).addEventListener('change', () => { saved[id] = $(id).value; store.set('fields', saved); });
   }
+
+  // ---------------- simple / full view ----------------
+  function setSimple(on) {
+    document.body.classList.toggle('simple', on);
+    $('btnSimple').classList.toggle('cur', on); $('btnFull').classList.toggle('cur', !on);
+    store.set('simple', on);
+    if (on && !['height', 'width'].includes($('oMode').value)) {        // simple mode sizes in mm
+      if (placed) $('oSizeMm').value = +placed.heightMm.toFixed(2);
+      $('oMode').value = 'height'; saved.oMode = 'height'; saved.oSizeMm = $('oSizeMm').value; store.set('fields', saved);
+      if (typeof replace === 'function') replace();
+    }
+    if (on && ($('oFilter').value === 'none' || $('oNorm').value === 'fc')) {
+      if ($('oFilter').value === 'none') $('oFilter').value = 'ramp';
+      if ($('oNorm').value === 'fc') $('oNorm').value = 'p99.5';
+      saved.oFilter = $('oFilter').value; saved.oNorm = $('oNorm').value; store.set('fields', saved);
+    }
+    sizeFields();
+  }
+  function sizeFields() {
+    const m = $('oMode').value;
+    $('lSizeMm').style.display = (m === 'height' || m === 'width') ? '' : 'none';
+    $('lScale').style.display = m === 'scale' ? '' : 'none';
+    $('lNormC').style.display = $('oNorm').value === 'fc' ? '' : 'none';
+  }
+  $('btnSimple').addEventListener('click', () => setSimple(true));
+  $('btnFull').addEventListener('click', () => setSimple(false));
 
   // ---------------- output window ----------------
   let out = null, ost = null, lastSeen = 0, sinoPushPending = false;
@@ -618,6 +670,9 @@ function runControl() {
       `<dt>1 column</dt><dd>${(g.dx * 1000).toFixed(1)} µm at the vial</dd>` +
       `<dt>1 row</dt><dd>${(g.dz * 1000).toFixed(1)} µm${g.diamond ? ' (diamond: half a column)' : ''}</dd>` +
       `<dt>Printable height</dt><dd>${g.heightMm.toFixed(2)} mm (${g.bot - g.top + 1} rows)</dd>`;
+    $('gSummary').innerHTML = `<dt>Target</dt><dd>${g.key}</dd><dt>Axis column</dt><dd>${g.cx}</dd>` +
+      `<dt>Vial</dt><dd>${g.D} mm = ${g.w} columns (1 column = ${(g.dx * 1000).toFixed(1)} µm)</dd>` +
+      `<dt>Printable height</dt><dd>${g.heightMm.toFixed(2)} mm (rows ${g.top}–${g.bot})</dd>`;
     if (user) saveGeom();
     if (tpShown && $('tpShape').value === 'band') tpUpdate();
     if (geomShown) send({ type: 'geom', g: { cx: g.cx, w: g.w, top: g.top, bot: g.bot, gray: +$('gGray').value, style: $('gStyle').value } });
@@ -701,13 +756,60 @@ function runControl() {
     const f = e.dataTransfer.files[0]; if (!f) return;
     if (/\.npz$/i.test(f.name)) loadNpz(f); else loadStl(f);
   });
-  for (const id of ['oUp', 'oRot', 'oMode', 'oScale', 'oMargin', 'oPos']) $(id).addEventListener('change', replace);
+  for (const id of ['oUp', 'oRot', 'oMode', 'oScale', 'oSizeMm', 'oMargin', 'oPos']) $(id).addEventListener('change', () => { sizeFields(); replace(); });
+  for (const id of ['oFilter', 'oSmooth', 'oNorm', 'oNormC', 'oGain', 'oAngles']) $(id).addEventListener('change', () => { sizeFields(); renderPatInfo(); });
+  let round = null;      // solid-round test of the current voxel grid
+  let sinoVox = null;    // voxel grid the current sinogram was made from (for the dose check)
+  function renderDose() {
+    const el = $('sDose');
+    if (!sino || !sinoVox || (sinoInfo && sinoInfo.imported)) { el.innerHTML = ''; return; }
+    el.innerHTML = '<span class="hint">dose check…</span>';
+    setTimeout(() => {
+      const d = VamSlicer.doseCheck(sino, sinoVox.vol, sinoVox.nxy, { topRow: sinoVox.topRow, halfShift: sinoVox.shift });
+      if (!d) { el.innerHTML = ''; return; }
+      sinoInfo.dose = d;
+      const f2 = v => v.toFixed(2);
+      let verdict;
+      if (d.weakest <= d.outside) verdict = `<span class="err">The least-lit part of the object gets less light (${f2(d.weakest)}) than the resin just outside it (${f2(d.outside)}): ` +
+        `by the time it cures, the outside has overgrown. Use less clipping (99.5th percentile) or the brightest-pixel setting.</span>`;
+      else if (d.holes != null && d.holes > 0.5 * d.weakest) verdict = `<span class="err">Holes get ${f2(d.holes)} of the part's light: they will likely close. Use the ramp filter with smoothing.</span>`;
+      else if (d.weakest < d.outside * 1.05) verdict = `<span class="warn">Small margin between the part's least-lit surface and the outside: expect some overgrowth before every surface has cured.</span>`;
+      else verdict = '<span class="ok">The whole part gets more light than the resin around it.</span>';
+      el.innerHTML = `<dl class="kv"><dt>Dose check</dt><dd>part median ${(100 * d.median).toFixed(1)} % of full white per turn · least-lit part ${f2(d.weakest)} · ` +
+        `just outside ${f2(d.outside)}${d.holes != null ? ` · holes ${f2(d.holes)}` : ''} (relative to the part median; rows at ¼, ½, ¾ height)</dd></dl>` +
+        `<p class="hint">${verdict} More light per turn = shorter exposure. Straight rays, no absorption, no vial lens.</p>`;
+    }, 30);
+  }
+  const WIDTH_WARN = 0.8;
+  function normSpec() {
+    const v = $('oNorm').value;
+    if (v === 'fc') return { mode: 'fraction', value: Math.max(0.05, Math.min(1, +$('oNormC').value || 1)) };
+    if (v[0] === 'p') return { mode: 'percentile', value: +v.slice(1) };
+    return { mode: 'fraction', value: +v.slice(1) };
+  }
+  const normDesc = (n) => n.mode === 'binary' ? 'binary' : n.mode === 'percentile' ? `${n.value}th percentile` : n.value === 1 ? 'brightest' : `${n.value} × brightest`;
+  function sliceSettings() {
+    return { filter: $('oFilter').value, smooth: $('oFilter').value === 'ramp' ? +$('oSmooth').value : 1, norm: $('oFilter').value === 'binary' ? { mode: 'binary', value: 1 } : normSpec(),
+      gain: +$('oGain').value, nAngles: +$('oAngles').value };
+  }
+  function renderPatInfo() {
+    const f = $('oFilter').value, parts = [];
+    if (f === 'binary') {
+      if (!round) parts.push('Load an STL first.');
+      else if (round.ok) parts.push('<span class="ok">Every slice is a solid disk on the axis: the binary mask uses all the light (255 inside the silhouette, 0 outside).</span>');
+      else parts.push(`<span class="err">Binary mask refused: this part has a hole or a non-round section (row ${round.worst ? round.worst.row : '?'}). A binary mask would print its side shadow as a solid. Use the ramp filter.</span>`);
+    } else if (f === 'none') parts.push('<span class="warn">"none" sends plain projections: for testing only. Holes and gaps close (a tube\'s bore gets ~80 % of the wall dose).</span>');
+    else if (round && round.ok) parts.push('This part is solid and round: the binary mask is also an option and uses more light.');
+    if (sino && sinoInfo && sinoInfo.settingsKey && sinoInfo.name === stlName && sinoInfo.settingsKey !== JSON.stringify(sliceSettings())) parts.push('<span class="warn">Pattern settings changed since slicing: press Slice again to apply them.</span>');
+    $('patInfo').innerHTML = parts.join(' ');
+    $('btnSlice').disabled = !vox || (f === 'binary' && !(round && round.ok));
+  }
 
   function replace() {
     if (!stl) return;
     const g = geom();
     placed = VamSlicer.place(stl.tris, {
-      up: $('oUp').value, rotDeg: +$('oRot').value, mode: $('oMode').value, scale: +$('oScale').value, fill: 1,
+      up: $('oUp').value, rotDeg: +$('oRot').value, mode: $('oMode').value, scale: +$('oScale').value, sizeMm: +$('oSizeMm').value, fill: 1,
       vialDiameterMm: g.D, marginMm: +$('oMargin').value, maxHeightMm: g.heightMm,
     });
     // voxel grid: odd width spanning the vial; rows at the projector row pitch
@@ -715,10 +817,17 @@ function runControl() {
     const nz = Math.max(1, Math.round(placed.heightMm / g.dz));   // every row centre lies inside [0, H]
     const t0 = performance.now();
     vox = Object.assign(VamSlicer.voxelize(placed.tris, { dx: g.dx, dz: g.dz, nxy, nz, heightMm: placed.heightMm }), { nxy, nz, ms: performance.now() - t0, g });
-    $('objInfo').innerHTML = `${stlName}: <b>${placed.widthMm.toFixed(2)} × ${placed.depthMm.toFixed(2)} × ${placed.heightMm.toFixed(2)} mm</b> ` +
+    round = VamSlicer.solidRound(vox.vol, nxy, nz);
+    const widthFrac = 2 * placed.radiusMm / g.D;
+    placed.widthFrac = widthFrac;
+    $('objInfo').innerHTML = `${stlName}: ${placed.widthMm.toFixed(2)} × ${placed.depthMm.toFixed(2)} × ${placed.heightMm.toFixed(2)} mm ` +
       `(max radius ${placed.radiusMm.toFixed(2)} mm, scale ${+placed.scale.toFixed(4)}), voxels ${nxy}×${nxy}×${nz}` +
       (placed.warnings.length ? ` <span class="err">${placed.warnings.join('; ')}</span>` : '');
-    $('btnSlice').disabled = running;
+    $('willPrint').innerHTML = `Will print: <b>${(2 * placed.radiusMm).toFixed(2)} mm wide × ${placed.heightMm.toFixed(2)} mm tall</b>, STL axis <b>${$('oUp').value}</b> pointing up ` +
+      `(check the side view below)` +
+      (widthFrac > WIDTH_WARN ? `<br><span class="warn">Part is ${(100 * widthFrac).toFixed(0)} % of the vial's inner width. Above ~${100 * WIDTH_WARN} % the resin between part and glass gets almost the same light as the part, ` +
+        `so it can fuse to the vial. Aim for ≤ ${(WIDTH_WARN * g.D).toFixed(1)} mm wide.</span>` : '');
+    renderPatInfo();
     drawPreviews();
   }
   function objTopRow(g, nz) {
@@ -759,20 +868,27 @@ function runControl() {
     const g = geom(), { nxy, nz } = vox;
     const topRow = objTopRow(g, nz);
     if (topRow + nz - 1 > g.bot || topRow < g.top) msg('warn', 'The object is taller than the printable rows; it will be cut.');
+    const ss = sliceSettings();
+    if (ss.filter === 'binary' && !(round && round.ok)) return msg('err', 'Binary mask refused: the part is not a solid round body. Use the ramp filter.');
+    if (placed.widthFrac > WIDTH_WARN) msg('warn', `Part is ${(100 * placed.widthFrac).toFixed(0)} % of the vial width: it may fuse to the glass.`);
     $('btnSlice').disabled = true; $('prog').hidden = false;
     try {
       const s = await VamSlicer.makeSinogram(vox.vol, nxy, nz, {
-        nAngles: +$('oAngles').value, filter: $('oFilter').value, halfShift: g.shift, topRow, gain: +$('oGain').value, percentile: +$('oNorm').value,
+        nAngles: ss.nAngles, filter: ss.filter, smooth: ss.smooth, halfShift: g.shift, topRow, gain: ss.gain, norm: ss.norm,
         onProgress: (f, t) => { $('prog').value = f; $('objInfo').dataset.p = t; },
       });
       sino = s; sinoGeom = { cx: g.cx, top: topRow, key: g.key, dx: g.dx, dz: g.dz, shift: g.shift };
-      sinoInfo = { name: stlName, scale: placed.scale, sizeMm: [placed.widthMm, placed.depthMm, placed.heightMm], filter: $('oFilter').value, gain: +$('oGain').value,
-        norm: s.percentile, clipped: s.clippedFrac };
-      msg('ok', `Sliced ${stlName}: ${s.nA} angles × ${s.nu} × ${s.nz} px in ${(s.ms / 1000).toFixed(1)} s; 255 = ${s.percentile === 100 ? 'brightest pixel' : s.percentile + 'th percentile'}` +
-        (s.clippedFrac ? ` (${(100 * s.clippedFrac).toFixed(2)} % of lit pixels clipped)` : '') + '.');
+      sinoInfo = { name: stlName, scale: placed.scale, sizeMm: [placed.widthMm, placed.depthMm, placed.heightMm], filter: ss.filter, gain: ss.gain,
+        norm: normDesc(s.norm), normSpec: s.norm, smooth: s.smooth, clipped: s.clippedFrac, predict: s.predict, settingsKey: JSON.stringify(ss),
+        up: $('oUp').value, rotDeg: +$('oRot').value, sizeMode: $('oMode').value, sizeMmSet: ['height', 'width'].includes($('oMode').value) ? +$('oSizeMm').value : null,
+        widthFrac: placed.widthFrac, meta: null, topRow };
+      sinoVox = { vol: vox.vol, nxy, nz, topRow, shift: g.shift };
+      msg('ok', `Sliced ${stlName}: ${s.nA} angles × ${s.nu} × ${s.nz} px in ${(s.ms / 1000).toFixed(1)} s; ${ss.filter}` +
+        (ss.filter === 'ramp' ? `, smoothing ${s.smooth > 1 ? s.smooth + ' px' : 'off'}` : '') + `; 255 at ${normDesc(s.norm)}` +
+        (s.clippedFrac ? ` (${(100 * s.clippedFrac).toFixed(1)} % of lit pixels clipped)` : '') + '.');
       afterSino();
     } catch (e) { msg('err', 'Slicing failed: ' + e.message); }
-    $('btnSlice').disabled = false; $('prog').hidden = true;
+    $('prog').hidden = true; renderPatInfo();
   });
 
   async function loadNpz(f) {
@@ -794,7 +910,11 @@ function runControl() {
       sino = s;
       const topRow = objTopRow(g, s.nz);
       sinoGeom = { cx: g.cx, top: topRow, key: g.key, dx: g.dx, dz: g.dz, shift: g.shift };
-      sinoInfo = { name: f.name, scale: null, sizeMm: [s.nu * g.dx, null, s.nz * g.dz], filter: s.meta.filter || 'imported', gain: null };
+      const mj = (k) => { try { return JSON.parse(s.meta[k]); } catch (_) { return s.meta[k]; } };
+      sinoInfo = { name: mj('object') || f.name, scale: mj('scale') ?? null, sizeMm: mj('placed_size_mm') || [s.nu * g.dx, null, s.nz * g.dz],
+        filter: mj('filter') || 'imported', gain: mj('gain') ?? null, norm: mj('normalize') || 'imported', smooth: mj('smoothing_px') ?? null,
+        up: mj('up') ?? null, rotDeg: mj('rot_deg') ?? null, sizeMode: mj('size_mode') ?? null, meta: s.meta, imported: f.name };
+      sinoVox = null;
       msg('ok', `Loaded sinogram ${f.name}: ${s.nA} angles × ${s.nu} × ${s.nz}.`);
       afterSino();
     } catch (e) { msg('err', 'npz: ' + e.message); }
@@ -813,7 +933,15 @@ function runControl() {
     $('sStats').innerHTML = `<dt>Size</dt><dd>${sino.nA} angles × ${sino.nu} columns × ${sino.nz} rows (${(sino.nu * geom().dx).toFixed(2)} × ${(sino.nz * geom().dz).toFixed(2)} mm)</dd>` +
       `<dt>Non-zero</dt><dd>${(100 * nz / f.length).toFixed(1)} % of pixels; gray p50/p90/p99 = ${pct(.5)}/${pct(.9)}/${pct(.99)}</dd>` +
       `<dt>≥ 64</dt><dd>${(100 * hi / Math.max(1, nz)).toFixed(1)} % of non-zero pixels</dd>` +
-      `<dt>Mean lit pixel</dt><dd>${(100 * meanLit / 255).toFixed(1)} % of full power</dd>`;
+      `<dt>Mean lit pixel</dt><dd><b>${(100 * meanLit / 255).toFixed(1)} %</b> of full power` +
+      (sinoInfo && sinoInfo.clipped != null ? ` · clipped ${(100 * sinoInfo.clipped).toFixed(1)} % of lit pixels` : '') + `</dd>` +
+      (sinoInfo && sinoInfo.filter ? `<dt>Pattern</dt><dd>${sinoInfo.filter}${sinoInfo.filter === 'ramp' ? `, smoothing ${sinoInfo.smooth > 1 ? sinoInfo.smooth + ' px' : 'off'}` : ''}, 255 at ${sinoInfo.norm}</dd>` : '');
+    if (sinoInfo && sinoInfo.predict && sinoInfo.filter === 'ramp') {
+      $('sPredict').innerHTML = 'Other brightness settings for this slice (mean lit pixel / clipped): ' +
+        sinoInfo.predict.map(p => `${p.label} ${(100 * p.meanLit).toFixed(0)} % / ${(100 * p.clipped).toFixed(1)} %`).join(' · ') +
+        '. More light = shorter exposure; clipping flattens the brightest edges.';
+    } else $('sPredict').textContent = '';
+    renderDose();
     drawSino(); pushSinoToOutput(); renderPrintReady();
   }
   function pushSinoToOutput() {
@@ -845,10 +973,22 @@ function runControl() {
   $('btnExport').addEventListener('click', async () => {
     if (!sino) return;
     const g = geom();
-    const meta = { source: 'vam-controller ' + VERSION, object: (sinoInfo && sinoInfo.name) || '', dx_mm: sinoGeom.dx, dz_mm: sinoGeom.dz,
-      geometry: g.key, axis_col: sinoGeom.cx, top_row: sinoGeom.top, filter: (sinoInfo && sinoInfo.filter) || '', gain: (sinoInfo && sinoInfo.gain) || '',
-      normalize_percentile: (sinoInfo && sinoInfo.norm) || '', clipped_fraction: (sinoInfo && sinoInfo.clipped) || 0,
-      scale: (sinoInfo && sinoInfo.scale) || '', vial_d_mm: g.D, half_shift: sinoGeom.shift, created: new Date().toISOString() };
+    const si = sinoInfo || {};
+    const base = {};
+    if (si.meta) for (const [k, v] of Object.entries(si.meta)) { try { base[k] = JSON.parse(v); } catch (_) { base[k] = v; } }   // keep an imported file's meta
+    const ns = si.normSpec;
+    const meta = Object.assign(base, { source: 'vam-controller ' + VERSION, object: si.name || '', dx_mm: sinoGeom.dx, dz_mm: sinoGeom.dz,
+      geometry: g.key, axis_col: sinoGeom.cx, top_row: sinoGeom.top, vial_d_mm: g.D, half_shift: sinoGeom.shift, created: new Date().toISOString() });
+    if (!si.imported) Object.assign(meta, {
+      filter: si.filter, gain: si.gain, smoothing_px: si.smooth,
+      normalize: si.norm, norm_mode: ns ? ns.mode : '', norm_value: ns ? ns.value : '',
+      normalize_percentile: ns && ns.mode === 'percentile' ? ns.value : ns && ns.mode === 'fraction' && ns.value === 1 ? 100 : '',
+      clipped_fraction: si.clipped || 0,
+      up: si.up, rot_deg: si.rotDeg, size_mode: si.sizeMode, size_mm: si.sizeMmSet, scale: si.scale,
+      placed_size_mm: (si.sizeMm || []).map(v => +(+v).toFixed(4)), width_frac_of_vial: +(si.widthFrac || 0).toFixed(3),
+      dose_check: si.dose ? { part_median: +si.dose.median.toFixed(4), weakest: +si.dose.weakest.toFixed(3), outside: +si.dose.outside.toFixed(3), holes: si.dose.holes == null ? null : +si.dose.holes.toFixed(3) } : null,
+    });
+    if (si.imported) meta.reexported_from = si.imported;
     msg('', 'Building .npz…');
     const blob = await VamSlicer.exportNpz(sino, meta);
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -998,7 +1138,8 @@ function runControl() {
       T_set_s: T, T_measured_s: result.ms ? (result.ms / 1000).toFixed(3) : '', speed_dps: v, revolutions: Number.isFinite(revs) ? revs.toFixed(3) : '',
       led_setting: settings.led_setting, led_usb: ledStr, mode: settings.mode, geometry: settings.geometry.key, axis_col: settings.geometry.cx,
       vial_cols: settings.geometry.w, col_um: (settings.geometry.dx * 1000).toFixed(2), angles: sino.nA, sino_px: `${sino.nu}x${sino.nz}`,
-      top_row: sinoGeom.top, filter: sinoInfo && sinoInfo.filter, gain: sinoInfo && sinoInfo.gain, norm_pct: sinoInfo && sinoInfo.norm, dir: settings.dir, mirror: settings.mirror ? 1 : 0,
+      top_row: sinoGeom.top, filter: sinoInfo && sinoInfo.filter, smoothing_px: sinoInfo && sinoInfo.smooth, gain: sinoInfo && sinoInfo.gain, norm_pct: sinoInfo && sinoInfo.norm,
+      up: sinoInfo && sinoInfo.up, size_mm: sinoInfo && sinoInfo.sizeMm ? sinoInfo.sizeMm.map(v => v == null ? '' : (+v).toFixed(2)).join('x') : '', dir: settings.dir, mirror: settings.mirror ? 1 : 0,
       offset_deg: settings.offset_deg, lead_ms: settings.lead_ms, vsyncs: result.vsyncs || '', max_gap_ms: result.maxGapMs ? result.maxGapMs.toFixed(1) : '',
       late_frames: result.lateFrames ?? '', page: VERSION,
     });
@@ -1013,7 +1154,7 @@ function runControl() {
   // ---------------- log ----------------
   let log = store.get('log', []);
   const LOGCOLS = ['timestamp', 'object', 'note', 'status', 'dry', 'T_set_s', 'T_measured_s', 'speed_dps', 'revolutions', 'led_setting', 'led_usb', 'mode',
-    'geometry', 'axis_col', 'vial_cols', 'col_um', 'angles', 'sino_px', 'top_row', 'filter', 'gain', 'norm_pct', 'dir', 'mirror', 'offset_deg', 'lead_ms', 'vsyncs', 'max_gap_ms', 'late_frames', 'page'];
+    'geometry', 'axis_col', 'vial_cols', 'col_um', 'angles', 'sino_px', 'top_row', 'filter', 'smoothing_px', 'gain', 'norm_pct', 'up', 'size_mm', 'dir', 'mirror', 'offset_deg', 'lead_ms', 'vsyncs', 'max_gap_ms', 'late_frames', 'page'];
   function addLog(row) { log.push(row); store.set('log', log); renderLog(); }
   function renderLog() {
     const show = ['timestamp', 'object', 'status', 'dry', 'T_set_s', 'T_measured_s', 'speed_dps', 'revolutions', 'led_setting', 'mode', 'angles', 'sino_px', 'note'];
@@ -1029,6 +1170,7 @@ function runControl() {
   $('btnLogClear').addEventListener('click', () => { if (!running && confirm(`Delete all ${log.length} print log rows from this browser?`)) { log = []; store.set('log', log); renderLog(); } });
 
   loadGeom(); renderLog(); renderHw(); renderGeomBtn();
+  setSimple(store.get('simple', true)); sizeFields(); renderPatInfo();
 }
 
 if (IS_OUTPUT) runOutput(); else runControl();
