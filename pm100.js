@@ -62,6 +62,7 @@
       this.dev = dev; this.intf = found.itf.interfaceNumber; this.epOut = out.endpointNumber; this.epIn = inn.endpointNumber; this.inSize = inn.packetSize || 64;
       this.tag = 0;
       try { await withTimeout(this._clearBuffers(), 1500, 'clear'); } catch (_) {}
+      await this._remoteEnable();
       this.idn = await this.query('*IDN?');
       try { this.sensor = await this.query('SYST:SENS:IDN?'); } catch (_) { this.sensor = '?'; }
       this._status('connected');
@@ -73,15 +74,32 @@
         for (let i = 0; i < 20; i++) {
           const r = await this.dev.controlTransferIn({ requestType: 'class', recipient: 'interface', request: 6, value: 0, index: this.intf }, 2);
           if (!r.data || r.data.getUint8(0) !== 2) break;   // 2 = STATUS_PENDING
+          if (r.data.byteLength > 1 && (r.data.getUint8(1) & 1)) {   // bmClear.D0: stale reply waiting in Bulk-IN, drain it
+            await withTimeout(this.dev.transferIn(this.epIn, 4096 + this.inSize), 200, 'drain').catch(() => {});
+          }
           await sleep(50);
         }
-        await this.dev.clearHalt('out', this.epOut).catch(() => {});
+      } catch (_) {}
+      // reset both bulk pipes (also aborts a transferIn left pending by a timeout): after a timed-out
+      // read the IN data toggle is out of step and the PM100D2's later replies are silently dropped
+      await this.dev.clearHalt('out', this.epOut).catch(() => {});
+      await this.dev.clearHalt('in', this.epIn).catch(() => {});
+    }
+    async _remoteEnable(on = true) {
+      // USB488 REN_CONTROL (class request 160). The PM100D2 (fw 1.0.8.8) takes commands but never
+      // answers a query until the host asserts REN (tested 2026-12-09 on the lab's meter).
+      try {
+        const cap = await this.dev.controlTransferIn({ requestType: 'class', recipient: 'interface', request: 7, value: 0, index: this.intf }, 0x18);
+        if (!cap.data || cap.data.byteLength < 15 || !(cap.data.getUint8(14) & 0x02)) return;   // REN/GTL/LLO not supported
+        await this.dev.controlTransferIn({ requestType: 'class', recipient: 'interface', request: 160, value: on ? 1 : 0, index: this.intf }, 1);
       } catch (_) {}
     }
     async disconnect() {
       this.running = false;
       await this.chain.catch(() => {});
-      if (this.dev) { try { await this.dev.releaseInterface(this.intf); } catch (_) {} try { await this.dev.close(); } catch (_) {} }
+      if (this.dev) {
+        await this._remoteEnable(false);   // console front panel back to local
+        try { await this.dev.releaseInterface(this.intf); } catch (_) {} try { await this.dev.close(); } catch (_) {} }
       this.dev = null; this._status('disconnected');
     }
 
@@ -121,7 +139,16 @@
       throw new Error('reply too long');
     }
     write(cmd) { return this._lock(() => this._write(cmd)); }
-    query(cmd, timeoutMs = 4000) { return this._lock(async () => { await this._write(cmd); return this._read(timeoutMs); }); }
+    query(cmd, timeoutMs = 4000) {
+      return this._lock(async () => {
+        try { await this._write(cmd); return await this._read(timeoutMs); }
+        catch (e) {
+          if (!this.dev || !/no reply/.test(e.message)) throw e;
+          await withTimeout(this._clearBuffers(), 1500, 'clear').catch(() => {});   // one retry after flushing
+          await this._write(cmd); return this._read(timeoutMs);
+        }
+      });
+    }
 
     // ---- PM100 SCPI
     async setup({ wl = 405, avg = 100, lowBandwidth = true } = {}) {
