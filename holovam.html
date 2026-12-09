@@ -67,7 +67,7 @@
 <div id="ctl">
 <header>
   <h1>VAM <span class="ver" id="ver"></span></h1>
-  <nav class="pages"><a href="print.html">Print</a><a href="calibration.html">Calibration</a><a href="holovam.html" class="cur">HoloVAM</a></nav>
+  <nav class="pages"><a href="print.html">Print</a><a href="calibration.html">Calibration</a><a href="holovam.html" class="cur">HoloVAM</a><a href="meter.html">Power meter</a></nav>
   <span class="ver">images for the 4f system</span>
   <div id="lamp" class="off">—</div>
 </header>
@@ -285,10 +285,10 @@
 </main>
 </div>
 
-<script src="dlpc350.js"></script>
+<script src="dlpc350.js?v=1"></script>
 <script>
 'use strict';
-const VERSION = 'holovam.html v0.1';
+const VERSION = 'holovam.html v0.1.1';
 const IS_OUTPUT = document.documentElement.dataset.view === 'output';
 
 /* =====================================================================
@@ -937,6 +937,24 @@ function runControl() {
 }
 
 if (IS_OUTPUT) runOutput(); else runControl();
+</script>
+<script>
+/* The portfolio site on clutch08.github.io installs a service worker (Chirpy theme) that keeps a copy of every page
+   on this domain and serves it instead of the network, so Chrome could run an old version of these pages.
+   Remove our cached copies, and reload once if a newer version of this page is online. */
+(async () => {
+  if (document.documentElement.dataset.view === 'output' || !('caches' in window) || !navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+  const purge = async () => { for (const k of await caches.keys()) { const c = await caches.open(k); for (const r of await c.keys()) if (r.url.includes('/vam-controller/')) await c.delete(r); } };
+  try {
+    await purge();
+    const txt = await (await fetch(location.pathname + '?swcheck=' + Date.now(), { cache: 'no-store' })).text();
+    await purge();
+    const m = txt.match(/const VERSION = '([^']+)'/), key = 'vam.swreload.' + location.pathname;
+    if (m && typeof VERSION === 'string' && m[1] !== VERSION) {
+      if (!sessionStorage.getItem(key)) { sessionStorage.setItem(key, '1'); location.reload(); }
+    } else sessionStorage.removeItem(key);
+  } catch (_) {}
+})();
 </script>
 </body>
 </html>

@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VAM · Power meter</title>
+<style>
+  :root { --bg:#14161a; --card:#1d2026; --line:#2e333b; --fg:#e4e6ea; --mut:#8b929c; --acc:#5aa9e6; --warn:#e6b85a; --err:#e66a5a; --ok:#6ac48a; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, "Segoe UI", sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .ver { color:var(--mut); font-weight:400; font-size:12px; }
+  nav.pages { display:flex; gap:4px; }
+  nav.pages a { padding:6px 14px; border-radius:6px; text-decoration:none; color:var(--fg); background:#25292f; border:1px solid #3a414c; font-weight:600; font-size:13px; }
+  nav.pages a.cur { background:#1f4f78; border-color:#2f6fa5; }
+  #lamp { margin-left:auto; padding:6px 14px; border-radius:6px; font-weight:700; letter-spacing:.03em; background:#25292f; color:var(--mut); }
+  #lamp.on { background:#1f6a3d; color:#fff; }
+  main { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:12px; padding:12px 16px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .wide { grid-column:1 / -1; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin:0 0 10px; font-weight:600; }
+  label { display:inline-flex; flex-direction:column; gap:2px; font-size:12px; color:var(--mut); margin:0 10px 8px 0; }
+  label.inline { flex-direction:row; align-items:center; gap:6px; color:var(--fg); font-size:13px; }
+  input[type=text], input[type=number], select { background:#0f1114; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:5px 7px; font:inherit; font-size:13px; }
+  input[type=number] { width:90px; }
+  input.long { width:240px; }
+  button { background:#2a3039; color:var(--fg); border:1px solid #3a414c; border-radius:6px; padding:7px 14px; font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:#1f4f78; border-color:#2f6fa5; }
+  button.go { background:#1f6a3d; border-color:#2f9a5a; font-weight:700; }
+  button.go.on { background:#7a1f1a; border-color:#a5372f; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
+  .hint { color:var(--mut); font-size:12px; margin:6px 0 0; }
+  dl.kv { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin:6px 0 0; font-size:13px; }
+  dl.kv dt { color:var(--mut); }
+  dl.kv dd { margin:0; font-family:ui-monospace, Consolas, monospace; word-break:break-all; }
+  [hidden] { display:none !important; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+  #big { font:700 46px/1.1 ui-monospace, Consolas, monospace; margin:4px 0; }
+  #big2 { font:600 22px/1.2 ui-monospace, Consolas, monospace; color:var(--acc); }
+  #chart { width:100%; height:340px; display:block; background:#0f1114; border:1px solid var(--line); border-radius:6px; }
+  #msgs div { margin:3px 0; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:3px 8px; text-align:left; white-space:nowrap; font-size:13px; font-family:ui-monospace, Consolas, monospace; }
+  th { color:var(--mut); font-weight:600; position:sticky; top:0; background:var(--card); font-family:inherit; }
+  .tablewrap { max-height:300px; overflow:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>VAM <span class="ver" id="ver"></span></h1>
+  <nav class="pages"><a href="print.html">Print</a><a href="calibration.html">Calibration</a><a href="holovam.html">HoloVAM</a><a href="meter.html" class="cur">Power meter</a></nav>
+  <span class="ver">Thorlabs PM100D2 / PM100D / PM100A over USB</span>
+  <div id="lamp">NOT CONNECTED</div>
+</header>
+<main>
+  <section class="card">
+    <h2>1 · Meter</h2>
+    <div class="row">
+      <button id="btnConn" class="primary">Connect power meter</button>
+      <button id="btnDisc">Disconnect</button>
+      <button id="btnZero" title="Cover the sensor first">Zero (sensor covered)</button>
+    </div>
+    <div class="row">
+      <label>Wavelength (nm)<input type="number" id="wl" value="405" step="any"></label>
+      <label>Averaging (samples)<input type="number" id="avg" value="100" min="1" step="1"></label>
+      <label>Bandwidth<select id="bw"><option value="low">low (smooths DLP flicker)</option><option value="high">high</option></select></label>
+      <button id="btnApply">Apply</button>
+    </div>
+    <dl class="kv">
+      <dt>Meter</dt><dd id="idn">—</dd>
+      <dt>Sensor</dt><dd id="sensor">—</dd>
+      <dt>Settings</dt><dd id="set">—</dd>
+      <dt>Rate</dt><dd id="rate">—</dd>
+    </dl>
+    <p class="hint">Chrome or Edge only (WebUSB). Pick the Thorlabs entry in Chrome's chooser. Only one tab or program can hold the meter at a time:
+      close the Thorlabs app, <code>pm100_logger.py</code> and the calibration page's meter card first.</p>
+  </section>
+
+  <section class="card">
+    <h2>2 · Reading</h2>
+    <div id="big">—</div>
+    <div id="big2">—</div>
+    <div class="row" style="margin-top:8px">
+      <label>Area for irradiance (cm²)<input type="number" id="area" step="any" min="0.0001"></label>
+      <label>Preset<select id="areaPreset"><option value="">—</option><option value="s130c">S130C aperture Ø9.5 mm (0.709 cm²)</option><option value="custom">beam diameter…</option></select></label>
+      <label id="lBeam" hidden>Beam Ø (mm)<input type="number" id="beam" value="5" step="any" min="0.01"></label>
+    </div>
+    <dl class="kv" id="stats"></dl>
+    <div class="row" style="margin-top:6px"><button id="btnResetStats">Reset stats</button></div>
+    <p class="hint">Irradiance = power ÷ area. With the S130C preset it is only right when the light overfills the 9.5 mm aperture evenly (e.g. full-field or a wide rectangle).
+      The S130C reads at most 5 mW without its sliding ND filter (~7 mW/cm² over the aperture): slide the filter in for full-white projector light; the console detects it.</p>
+  </section>
+
+  <section class="card">
+    <h2>3 · Recording</h2>
+    <div class="row">
+      <button id="btnRec" class="go">Start recording</button>
+      <span class="hint" id="recInfo">not recording</span>
+    </div>
+    <div class="row">
+      <label>Label (applies from now on)<input type="text" id="label" class="long" placeholder="e.g. g128, full white, laser 10 mW"></label>
+      <button id="btnLabel">Set label (Enter)</button>
+    </div>
+    <div class="row">
+      <label>Note (goes into the file name and every row)<input type="text" id="note" class="long" placeholder="e.g. LED 110 pattern mode"></label>
+    </div>
+    <div class="row">
+      <button id="btnCsv" class="primary">Download readings CSV</button>
+      <button id="btnSumCsv">Download per-label CSV</button>
+      <button id="btnClear">Clear…</button>
+    </div>
+    <p class="hint">Readings stay in this browser tab (and are autosaved to it up to 50 000 rows), so download the CSV before closing it.
+      The per-label table uses the last part of each label's readings (see “use”), so the moment of switching doesn't count.</p>
+    <div id="msgs"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>4 · Live chart</h2>
+    <div class="row">
+      <label>Show<select id="win"><option value="30">last 30 s</option><option value="120" selected>last 2 min</option><option value="600">last 10 min</option><option value="0">everything recorded</option></select></label>
+      <label>Units<select id="units"><option value="mW">mW</option><option value="uW">µW</option><option value="irr">mW/cm²</option></select></label>
+      <label class="inline"><input type="checkbox" id="freeze"> freeze</label>
+    </div>
+    <canvas id="chart"></canvas>
+    <p class="hint">Orange ticks mark label changes. The chart shows every reading while connected; only “recording” goes into the CSV.</p>
+  </section>
+
+  <section class="card wide">
+    <h2>5 · Per label</h2>
+    <div class="row">
+      <label>Use<select id="use"><option value="half">last half of each label</option><option value="settle">all after the first N s</option><option value="all">all readings</option></select></label>
+      <label id="lSettle" hidden>N (s)<input type="number" id="settle" value="3" min="0" step="any"></label>
+    </div>
+    <div class="tablewrap"><table id="sumT"><thead></thead><tbody></tbody></table></div>
+  </section>
+</main>
+
+<script src="pm100.js?v=1.0"></script>
+<script>
+'use strict';
+const VERSION = 'meter.html v1.0';
+(function () {
+  const $ = id => document.getElementById(id);
+  $('ver').textContent = 'power meter v1.0';
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('vammeter.' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem('vammeter.' + k, JSON.stringify(v)); return true; } catch (_) { return false; } },
+  };
+  const { stats, fmtPower, S130C_AREA_CM2 } = window.VamPMUtil;
+  function msg(cls, text) {
+    const d = document.createElement('div'); d.className = cls; d.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+    $('msgs').prepend(d); while ($('msgs').children.length > 6) $('msgs').lastChild.remove();
+  }
+  // fields
+  const F = ['wl', 'avg', 'bw', 'area', 'areaPreset', 'beam', 'note', 'win', 'units', 'use', 'settle'];
+  const saved = store.get('fields', {});
+  for (const id of F) if (saved[id] != null) $(id).value = saved[id];
+  if (!$('area').value) { $('area').value = S130C_AREA_CM2.toFixed(4); $('areaPreset').value = 's130c'; }
+  for (const id of F) $(id).addEventListener('change', () => { saved[id] = $(id).value; store.set('fields', saved); });
+  const area = () => Math.max(1e-6, parseFloat($('area').value) || S130C_AREA_CM2);
+  $('areaPreset').addEventListener('change', () => {
+    $('lBeam').hidden = $('areaPreset').value !== 'custom';
+    if ($('areaPreset').value === 's130c') $('area').value = S130C_AREA_CM2.toFixed(4);
+    if ($('areaPreset').value === 'custom') $('area').value = (Math.PI * (parseFloat($('beam').value) / 20) ** 2).toFixed(5);
+    $('area').dispatchEvent(new Event('change'));
+  });
+  $('beam').addEventListener('change', () => { $('area').value = (Math.PI * (parseFloat($('beam').value) / 20) ** 2).toFixed(5); $('area').dispatchEvent(new Event('change')); });
+  $('lBeam').hidden = $('areaPreset').value !== 'custom';
+  $('use').addEventListener('change', () => { $('lSettle').hidden = $('use').value !== 'settle'; renderSummary(); });
+  $('lSettle').hidden = $('use').value !== 'settle';
+  $('settle').addEventListener('change', renderSummary);
+
+  // ---------------- meter ----------------
+  const pm = new VamPM100();
+  let rateN = 0, rateT0 = performance.now(), last = null;
+  const live = [];                       // every reading while connected: {t, W}
+  let rec = store.get('rec', []);        // recorded rows
+  let recording = false, label = '', statsBuf = [];
+  if (rec.length) msg('warn', `${rec.length} readings from an earlier session are still here: download or clear them.`);
+  const chart = new VamChart($('chart'), { yLabel: 'mW', window: 120 });
+
+  function cfg() { return { wl: parseFloat($('wl').value) || 405, avg: Math.max(1, parseInt($('avg').value) || 100), lowBandwidth: $('bw').value === 'low' }; }
+  async function afterConnect() {
+    $('idn').textContent = pm.idn; $('sensor').textContent = pm.sensor;
+    const s = await pm.setup(cfg());
+    renderSettings(s);
+    if (pm.sensor && /S130/i.test(pm.sensor)) msg('', 'S130C: slide the ND filter in for full-white projector light (5 mW limit without it).');
+    pm.start();
+    render();
+  }
+  function renderSettings(s) {
+    $('set').textContent = `λ ${s.wavelength_nm} nm (sensor ${s.wl_min}–${s.wl_max}) · avg ${s.avg_count} · bandwidth ${s.bandwidth_low ? 'low' : 'high'} · range ${fmtPower(s.range_W)} · zero ${fmtPower(s.zero_W)}`;
+    if (s.error) msg('warn', 'Meter reports: ' + s.error);
+    const wl = parseFloat($('wl').value);
+    if (s.wl_min && wl < s.wl_min) msg('err', `${wl} nm is below this sensor's calibrated range (${s.wl_min}–${s.wl_max} nm).`);
+  }
+  $('btnConn').addEventListener('click', async () => {
+    try { await pm.connect(); await afterConnect(); msg('ok', 'Power meter connected.'); }
+    catch (e) { if (e.name !== 'NotFoundError') msg('err', 'Connect: ' + e.message); }
+  });
+  $('btnDisc').addEventListener('click', async () => { await pm.disconnect(); render(); });
+  $('btnApply').addEventListener('click', async () => {
+    if (!pm.connected) return msg('err', 'Connect the meter first.');
+    try { const was = pm.running; pm.stop(); await pm.chain; renderSettings(await pm.setup(cfg())); if (was) pm.start(); msg('ok', 'Settings applied.'); }
+    catch (e) { msg('err', 'Apply: ' + e.message); }
+  });
+  $('btnZero').addEventListener('click', async () => {
+    if (!pm.connected) return msg('err', 'Connect the meter first.');
+    msg('', 'Zeroing: keep the sensor covered…');
+    try { const z = await pm.zero(); msg('ok', `Zeroed (offset ${fmtPower(z)}).`); renderSettings(await pm.readSettings()); }
+    catch (e) { msg('err', 'Zero: ' + e.message); }
+  });
+  pm.addEventListener('status', (e) => { render(); if (!e.detail.connected && e.detail.msg === 'meter unplugged') msg('err', 'Meter unplugged.'); });
+  pm.addEventListener('error', (e) => msg('warn', 'Read: ' + e.detail));
+  pm.addEventListener('reading', (e) => {
+    const { t, wall, W } = e.detail;
+    last = e.detail; rateN++;
+    live.push({ t, W, label }); if (live.length > 400000) live.splice(0, 50000);
+    statsBuf.push(W); if (statsBuf.length > 100000) statsBuf.shift();
+    if (recording) {
+      rec.push({ wall, t, W, label, note: $('note').value, wl: pm.settings.wavelength_nm, avg: pm.settings.avg_count, bw: pm.settings.bandwidth_low ? 'low' : 'high', area: area() });
+      if (rec.length % 50 === 0) saveRec();
+    }
+    chart.push(t, toUnits(W), label);
+    renderReading();
+  });
+  function toUnits(W) { const u = $('units').value; return u === 'uW' ? W * 1e6 : u === 'irr' ? W * 1e3 / area() : W * 1e3; }
+  $('units').addEventListener('change', () => { chart.t = []; chart.y = []; chart.marks = []; for (const r of live.slice(-200000)) chart.push(r.t, toUnits(r.W), r.label); chart.opts.yLabel = { mW: 'mW', uW: 'µW', irr: 'mW/cm²' }[$('units').value]; });
+  $('win').addEventListener('change', () => { chart.opts.window = +$('win').value; });
+  chart.opts.window = +$('win').value; chart.opts.yLabel = { mW: 'mW', uW: 'µW', irr: 'mW/cm²' }[$('units').value];
+
+  function renderReading() {
+    if (!last) return;
+    $('big').textContent = fmtPower(last.W);
+    $('big2').textContent = `${(last.W * 1e3 / area()).toFixed(4)} mW/cm²`;
+    const s = stats(statsBuf);
+    if (s) $('stats').innerHTML = `<dt>Since reset</dt><dd>n ${s.n} · mean ${fmtPower(s.mean)} · sd ${(100 * s.sd / (s.mean || 1)).toFixed(2)} % · min ${fmtPower(s.min)} · max ${fmtPower(s.max)}</dd>` +
+      `<dt>Mean irradiance</dt><dd>${(s.mean * 1e3 / area()).toFixed(4)} mW/cm²</dd>`;
+  }
+  $('btnResetStats').addEventListener('click', () => { statsBuf = []; $('stats').innerHTML = ''; });
+  setInterval(() => {
+    const dt = (performance.now() - rateT0) / 1000;
+    if (dt >= 2) { $('rate').textContent = pm.running ? `${(rateN / dt).toFixed(1)} readings/s` : '—'; rateN = 0; rateT0 = performance.now(); }
+    if (!$('freeze').checked) chart.draw();
+  }, 250);
+
+  function render() {
+    const c = pm.connected;
+    $('lamp').textContent = c ? (recording ? 'RECORDING' : 'CONNECTED') : (VamPM100.supported ? 'NOT CONNECTED' : 'WebUSB unavailable (use Chrome/Edge)');
+    $('lamp').className = c ? 'on' : '';
+    $('btnDisc').disabled = !c; $('btnZero').disabled = !c; $('btnApply').disabled = !c;
+    if (!c) { $('idn').textContent = '—'; $('sensor').textContent = '—'; $('set').textContent = '—'; }
+    $('btnRec').textContent = recording ? 'Stop recording' : 'Start recording';
+    $('btnRec').classList.toggle('on', recording);
+    $('recInfo').textContent = `${recording ? 'recording' : 'not recording'} · ${rec.length} rows` + (rec.length ? ` · ${((rec[rec.length - 1].wall - rec[0].wall) / 1000).toFixed(0)} s` : '');
+  }
+  setInterval(render, 1000);
+
+  // ---------------- recording / labels ----------------
+  $('btnRec').addEventListener('click', () => {
+    if (!recording && !pm.connected) return msg('err', 'Connect the meter first.');
+    recording = !recording; render(); saveRec();
+    msg(recording ? 'ok' : '', recording ? 'Recording.' : 'Recording stopped.');
+  });
+  function setLabel() { label = $('label').value.trim(); msg('', `Label: ${label || '(none)'}`); }
+  $('btnLabel').addEventListener('click', setLabel);
+  $('label').addEventListener('keydown', (e) => { if (e.key === 'Enter') setLabel(); });
+  function saveRec() {
+    if (rec.length > 50000) { if (!saveRec.warned) { msg('warn', 'More than 50 000 rows: no longer autosaved, download the CSV.'); saveRec.warned = true; } return; }
+    store.set('rec', rec);
+  }
+  const iso = (ms) => { const d = new Date(ms), p = (n, k = 2) => String(n).padStart(k, '0'); const off = -d.getTimezoneOffset(), sg = off >= 0 ? '+' : '-';
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}${sg}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`; };
+  const esc = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name; a.click(); }
+  const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+  const tag = () => ($('note').value.trim() ? '_' + $('note').value.trim().replace(/[^\w.-]+/g, '_').slice(0, 40) : '');
+  $('btnCsv').addEventListener('click', () => {
+    if (!rec.length) return msg('err', 'Nothing recorded yet.');
+    const t0 = rec[0].wall;
+    const lines = ['timestamp,t_s,power_W,power_mW,irradiance_mW_cm2,label,note,wavelength_nm,avg_count,bandwidth,area_cm2,meter,sensor,page'];
+    for (const r of rec) lines.push([iso(r.wall), ((r.wall - t0) / 1000).toFixed(3), r.W.toExponential(6), (r.W * 1e3).toFixed(6), (r.W * 1e3 / r.area).toFixed(6), esc(r.label), esc(r.note), r.wl, r.avg, r.bw, r.area.toFixed(5), esc(pm.idn), esc(pm.sensor), VERSION].join(','));
+    download(`pm100_${stamp()}${tag()}.csv`, lines.join('\r\n') + '\r\n');
+  });
+  function perLabel() {
+    const groups = [];             // consecutive runs of the same label, in order
+    for (const r of rec) { const g = groups[groups.length - 1]; if (g && g.label === r.label) g.rows.push(r); else groups.push({ label: r.label, rows: [r] }); }
+    const use = $('use').value, settle = (parseFloat($('settle').value) || 0) * 1000;
+    return groups.map(g => {
+      let rows = g.rows;
+      if (use === 'half') rows = rows.slice(Math.floor(rows.length / 2));
+      if (use === 'settle') rows = rows.filter(r => r.wall - g.rows[0].wall >= settle);
+      const s = stats(rows.map(r => r.W));
+      return { label: g.label, from: g.rows[0].wall, to: g.rows[g.rows.length - 1].wall, nAll: g.rows.length, s, area: g.rows[0].area };
+    });
+  }
+  function renderSummary() {
+    const rows = perLabel();
+    $('sumT').tHead.innerHTML = '<tr><th>label</th><th>start</th><th>duration s</th><th>n used / all</th><th>mean</th><th>sd %</th><th>mW/cm²</th></tr>';
+    $('sumT').tBodies[0].innerHTML = rows.slice(-300).reverse().map(r => `<tr><td>${esc(r.label) || '(none)'}</td><td>${iso(r.from).slice(11, 19)}</td><td>${((r.to - r.from) / 1000).toFixed(1)}</td>` +
+      `<td>${r.s ? r.s.n : 0} / ${r.nAll}</td><td>${r.s ? fmtPower(r.s.mean) : '—'}</td><td>${r.s && r.s.mean ? (100 * r.s.sd / r.s.mean).toFixed(2) : '—'}</td><td>${r.s ? (r.s.mean * 1e3 / r.area).toFixed(4) : '—'}</td></tr>`).join('');
+  }
+  setInterval(() => { if (rec.length) renderSummary(); }, 2000);
+  $('btnSumCsv').addEventListener('click', () => {
+    const rows = perLabel(); if (!rows.length) return msg('err', 'Nothing recorded yet.');
+    const lines = ['label,start,end,duration_s,n_used,n_all,mean_W,sd_W,sd_pct,irradiance_mW_cm2,used,note'];
+    for (const r of rows) lines.push([esc(r.label), iso(r.from), iso(r.to), ((r.to - r.from) / 1000).toFixed(2), r.s ? r.s.n : 0, r.nAll,
+      r.s ? r.s.mean.toExponential(6) : '', r.s ? r.s.sd.toExponential(3) : '', r.s && r.s.mean ? (100 * r.s.sd / r.s.mean).toFixed(3) : '', r.s ? (r.s.mean * 1e3 / r.area).toFixed(6) : '',
+      $('use').value === 'settle' ? `after ${$('settle').value} s` : $('use').value, esc($('note').value)].join(','));
+    download(`pm100_${stamp()}${tag()}_per_label.csv`, lines.join('\r\n') + '\r\n');
+  });
+  let clrArm = 0;
+  $('btnClear').addEventListener('click', () => {
+    if (Date.now() - clrArm > 3000) { clrArm = Date.now(); $('btnClear').textContent = `Click again to delete ${rec.length} rows`; setTimeout(() => { $('btnClear').textContent = 'Clear…'; }, 3000); return; }
+    rec = []; store.set('rec', rec); saveRec.warned = false; renderSummary(); render(); $('btnClear').textContent = 'Clear…'; clrArm = 0;
+  });
+  addEventListener('beforeunload', (e) => { if (rec.length > 50000) { e.preventDefault(); e.returnValue = ''; } });
+
+  // ---------------- start ----------------
+  render(); renderSummary();
+  if (!VamPM100.supported) msg('err', 'This browser has no WebUSB. Use Chrome or Edge (Safari cannot talk to USB devices).');
+  else pm.autoConnect().then(ok => { if (ok) { msg('ok', 'Power meter reconnected.'); afterConnect().catch(e => msg('err', e.message)); } else if (pm.lastError) msg('warn', pm.lastError); });
+})();
+</script>
+<script>
+/* The portfolio site on clutch08.github.io installs a service worker (Chirpy theme) that keeps a copy of every page
+   on this domain and serves it instead of the network, so Chrome could run an old version of these pages.
+   Remove our cached copies, and reload once if a newer version of this page is online. */
+(async () => {
+  if (document.documentElement.dataset.view === 'output' || !('caches' in window) || !navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+  const purge = async () => { for (const k of await caches.keys()) { const c = await caches.open(k); for (const r of await c.keys()) if (r.url.includes('/vam-controller/')) await c.delete(r); } };
+  try {
+    await purge();
+    const txt = await (await fetch(location.pathname + '?swcheck=' + Date.now(), { cache: 'no-store' })).text();
+    await purge();
+    const m = txt.match(/const VERSION = '([^']+)'/), key = 'vam.swreload.' + location.pathname;
+    if (m && typeof VERSION === 'string' && m[1] !== VERSION) {
+      if (!sessionStorage.getItem(key)) { sessionStorage.setItem(key, '1'); location.reload(); }
+    } else sessionStorage.removeItem(key);
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>
