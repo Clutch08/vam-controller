@@ -36,6 +36,8 @@
   .menubar .mlink { align-self:center; padding:2px 8px; font:inherit; background:none; border:0; cursor:pointer; text-decoration:underline; color:#000; }
   .body { flex:1; display:grid; grid-template-columns:270px minmax(0, 1fr) 300px; gap:6px; padding:6px; min-height:0; }
   .col { overflow:auto; min-height:0; padding-right:2px; }
+  @media (max-width: 1200px) { .body { grid-template-columns:230px minmax(0, 1fr) 240px; } }
+  @media (max-width: 900px) { html:not([data-view=output]) body { overflow:auto; } .desk { position:static; min-height:100vh; } .body { grid-template-columns:1fr; } }
   .grp { border:1px solid var(--shade); box-shadow:1px 1px var(--hi), inset 1px 1px var(--hi); padding:12px 8px 8px; margin:10px 2px 6px; position:relative; }
   .grp > .lg { position:absolute; top:-8px; left:8px; background:var(--face); padding:0 4px; display:flex; align-items:center; gap:6px; }
   .grp > .lg .helpers { display:inline-flex; gap:2px; }
